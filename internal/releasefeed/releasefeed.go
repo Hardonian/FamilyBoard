@@ -106,7 +106,7 @@ func Check(ctx context.Context, client *http.Client, endpoint, installed, channe
 	return Result{
 		Installed: installed, Latest: latestVersion, Channel: channel,
 		UpdateAvailable: compareVersions(latestVersion, installed) > 0,
-		ReleaseURL: latest.HTMLURL, ReleaseName: latest.Name, Notes: notes,
+		ReleaseURL:      latest.HTMLURL, ReleaseName: latest.Name, Notes: notes,
 		PublishedAt: latest.PublishedAt, CheckedAt: time.Now().UTC(),
 	}, nil
 }
