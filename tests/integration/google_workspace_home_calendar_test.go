@@ -131,6 +131,11 @@ func TestGoogleWorkspace_ListCalendars_SharedHomeCalendar(t *testing.T) {
 func TestGoogleWorkspace_AutoDiscovery_And_Sync(t *testing.T) {
 	var capturedCalPaths []string
 
+	// Keep the fixture event and the assertion window relative to "now" so this
+	// test does not turn into a time bomb as the hardcoded date ages out.
+	now := time.Now()
+	eventStart := time.Date(now.Year(), now.Month(), now.Day()+1, 18, 0, 0, 0, time.UTC)
+
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 
@@ -173,9 +178,9 @@ func TestGoogleWorkspace_AutoDiscovery_And_Sync(t *testing.T) {
 					"description": "Added from iPhone Calendar",
 					"location":    "123 Maple St",
 					"status":      "confirmed",
-					"start":       map[string]string{"dateTime": "2026-10-15T18:00:00Z"},
-					"end":         map[string]string{"dateTime": "2026-10-15T20:00:00Z"},
-					"updated":     "2026-10-09T14:00:00Z",
+					"start":       map[string]string{"dateTime": eventStart.Format(time.RFC3339)},
+					"end":         map[string]string{"dateTime": eventStart.Add(2 * time.Hour).Format(time.RFC3339)},
+					"updated":     now.AddDate(0, 0, -1).Format(time.RFC3339),
 				})
 			}
 
@@ -197,7 +202,6 @@ func TestGoogleWorkspace_AutoDiscovery_And_Sync(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. Setup Person and connected Google Workspace OAuth account
-	now := time.Now()
 	_ = store.UpsertPerson(ctx, &models.Person{
 		ID:          "person-1",
 		DisplayName: "Scott",
