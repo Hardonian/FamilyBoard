@@ -36,6 +36,7 @@ jobs:
           sudo apt-get install -y cage
           make build
           sudo install -m 0755 familyboard /usr/local/bin/familyboard
+          sudo install -m 0755 deploy/radxa/familyboard-kiosk.sh /usr/local/bin/familyboard-kiosk.sh
           sudo install -D -m 0755 deploy/pi/create-migration-bundle.sh /usr/local/libexec/familyboard/create-migration-bundle
 
       - name: Run canonical release gate
