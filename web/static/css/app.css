@@ -6735,3 +6735,252 @@ body.wall-mode .header-date {
     min-width: 760px;
   }
 }
+
+/* --- Final Polish: Onboarding, Quick-Add Bar, Sync Retry & Wall Mode --- */
+.btn-clear-demo {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.btn-clear-demo:hover { background: var(--bg-elevated, var(--bg-primary)); }
+.btn-clear-demo:focus-visible,
+.btn-sync-retry:focus-visible,
+.btn-exit-wall:focus-visible,
+.quick-kind-btn:focus-visible,
+.quick-add-input:focus-visible,
+.ob-color-dot:focus-visible,
+.ob-choice-card:focus-visible,
+.ob-member-rm:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+.sync-last-time {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.btn-sync-retry {
+  min-height: 44px;
+  min-width: 44px;
+  margin-left: 4px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--accent-primary);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Enhanced Wall Mode (Tabular Clock, Hidden Chrome, One-Tap Exit) */
+body.wall-mode .kiosk-header .btn-wall-mode,
+body.wall-mode .kiosk-header .btn-demo-toggle,
+body.wall-mode .kiosk-header .btn-create,
+body.wall-mode .quick-add-bar {
+  display: none;
+}
+body.wall-mode .btn-exit-wall {
+  display: inline-flex;
+  min-height: 44px;
+  padding: 8px 16px;
+  border: 1px solid var(--accent-primary);
+  font-weight: 600;
+}
+body.wall-mode .header-time {
+  font-variant-numeric: tabular-nums;
+  font-size: clamp(2.6rem, 4.2vw, 3.8rem);
+  letter-spacing: -0.03em;
+}
+body.wall-mode .header-date {
+  font-size: clamp(1.1rem, 1.8vw, 1.4rem);
+}
+
+/* Fast Single-Input Quick-Add Bar */
+.quick-add-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 20px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-color);
+  flex-wrap: wrap;
+}
+.quick-add-kinds {
+  display: inline-flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.quick-kind-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.quick-kind-btn.active {
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
+  color: #ffffff;
+}
+.quick-add-input {
+  flex: 1 1 200px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: 0.94rem;
+}
+.quick-add-submit {
+  min-height: 44px;
+  min-width: 64px;
+  padding: 8px 18px;
+  flex-shrink: 0;
+}
+
+/* 60-Second First-Run Onboarding Modal */
+.ob-dialog {
+  max-width: 560px;
+  width: calc(100% - 24px);
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.ob-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+.ob-eyebrow {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+.ob-title {
+  margin: 0;
+  font-size: 1.35rem;
+  color: var(--text-primary);
+}
+.ob-skip-btn { min-height: 44px; min-width: 64px; }
+.ob-progress { display: flex; gap: 8px; }
+.ob-dot {
+  flex: 1;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--border-color);
+}
+.ob-dot.active { background: var(--accent-primary); }
+.ob-body { display: flex; flex-direction: column; gap: 14px; }
+.ob-step { display: flex; flex-direction: column; gap: 12px; }
+.ob-sub { margin: 0; font-size: 0.92rem; color: var(--text-muted); }
+.ob-member-add-row { display: flex; gap: 8px; }
+.ob-member-add-row input { flex: 1; min-width: 0; min-height: 44px; }
+.ob-add-member-btn { min-height: 44px; min-width: 72px; flex-shrink: 0; }
+.ob-color-row { display: flex; gap: 10px; flex-wrap: wrap; }
+.ob-color-dot {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 3px solid transparent;
+  cursor: pointer;
+  padding: 0;
+}
+.ob-color-dot.selected {
+  border-color: var(--text-primary);
+  box-shadow: 0 0 0 2px var(--bg-surface) inset;
+}
+.ob-members-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.ob-member-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px 4px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: 0.88rem;
+}
+.ob-member-rm {
+  min-width: 44px;
+  min-height: 44px;
+  margin: -6px -6px -6px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 1.1rem;
+  cursor: pointer;
+}
+.ob-sections-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+}
+.ob-section-toggle {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 54px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.ob-section-toggle input { width: 20px; height: 20px; flex-shrink: 0; }
+.ob-section-toggle span { display: flex; flex-direction: column; gap: 2px; }
+.ob-section-toggle small { color: var(--text-muted); font-size: 0.8rem; }
+.ob-choice-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+}
+.ob-choice-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 8px;
+  min-height: 112px;
+  padding: 16px;
+  border-radius: 14px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.ob-choice-card:hover { border-color: var(--accent-primary); }
+.ob-choice-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ob-choice-card > span:last-child { font-size: 0.86rem; color: var(--text-muted); line-height: 1.4; }
+.ob-footer { justify-content: flex-end; gap: 8px; }
+
+@media (max-width: 768px) {
+  .quick-add-bar { padding: 8px 12px; }
+  .quick-add-kinds { width: 100%; }
+  .quick-kind-btn { flex: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ob-dialog, .quick-kind-btn, .ob-choice-card, .btn-clear-demo { transition: none !important; animation: none !important; }
+}
+
