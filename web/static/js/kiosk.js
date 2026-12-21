@@ -12,7 +12,10 @@
   let isShiftActive = false;
   let isSymbolActive = false;
   let lastDeletedEvent = null;
+  let pendingUndoFn = null;
   let undoTimeout = null;
+  let lastSyncedAt = null;
+  let candidatesUnavailable = false;
   let renderSequence = 0;
   let naturalLanguageSequence = 0;
   let previouslyFocusedElement = null;
@@ -163,8 +166,11 @@
     }
     if (elHeaderGreeting) {
       const hour = now.getHours();
-      elHeaderGreeting.textContent = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+      const greet = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+      const houseName = (safeStorageGet('fb_household_name') || '').trim();
+      elHeaderGreeting.textContent = houseName ? `${greet} · ${houseName}` : greet;
     }
+    updateSyncLastTimeLabel();
     updateWeekNowIndicator();
   }
 
@@ -193,16 +199,33 @@
     }
 
     const savedWall = safeStorageGet('fb_wall_mode') === 'true';
-    if (savedWall) {
-      document.body.classList.add('wall-mode');
-      if (btnWall) btnWall.setAttribute('aria-pressed', 'true');
-    }
+    if (savedWall) applyWallMode(true, false);
     if (btnWall) {
       btnWall.addEventListener('click', () => {
         triggerHaptic(10);
-        const active = document.body.classList.toggle('wall-mode');
-        btnWall.setAttribute('aria-pressed', String(active));
-        safeStorageSet('fb_wall_mode', String(active));
+        applyWallMode(!document.body.classList.contains('wall-mode'), true);
+      });
+    }
+    const btnExitWall = document.getElementById('btn-exit-wall-mode');
+    if (btnExitWall) {
+      btnExitWall.addEventListener('click', () => {
+        triggerHaptic(10);
+        applyWallMode(false, true);
+      });
+    }
+    const btnClearDemo = document.getElementById('btn-clear-demo-data');
+    if (btnClearDemo) {
+      btnClearDemo.addEventListener('click', () => {
+        triggerHaptic(12);
+        demoState = null;
+        setDemoMode(false, true);
+      });
+    }
+    const btnSyncRetry = document.getElementById('btn-sync-retry');
+    if (btnSyncRetry) {
+      btnSyncRetry.addEventListener('click', () => {
+        triggerHaptic(12);
+        retryAllSync();
       });
     }
 
@@ -329,6 +352,25 @@
     };
   }
 
+  function applyWallMode(active, requestFS) {
+    const enabled = Boolean(active);
+    document.body.classList.toggle('wall-mode', enabled);
+    const btnWall = document.getElementById('btn-toggle-wall-mode');
+    const btnExit = document.getElementById('btn-exit-wall-mode');
+    if (btnWall) btnWall.setAttribute('aria-pressed', String(enabled));
+    if (btnExit) btnExit.classList.toggle('hidden', !enabled);
+    safeStorageSet('fb_wall_mode', String(enabled));
+    if (requestFS) {
+      try {
+        if (enabled && document.documentElement.requestFullscreen && !document.fullscreenElement) {
+          document.documentElement.requestFullscreen().catch(() => {});
+        } else if (!enabled && document.fullscreenElement && document.exitFullscreen) {
+          document.exitFullscreen().catch(() => {});
+        }
+      } catch (_) {}
+    }
+  }
+
   function setDemoMode(enabled, rerender) {
     demoMode = Boolean(enabled);
     if (demoMode && !demoState) {
@@ -336,18 +378,31 @@
     }
     selectedMemberID = 'all';
     const btnDemo = document.getElementById('btn-demo-mode');
+    const btnClear = document.getElementById('btn-clear-demo-data');
     if (btnDemo) btnDemo.setAttribute('aria-pressed', String(demoMode));
     if (elDemoDataBadge) elDemoDataBadge.classList.toggle('hidden', !demoMode);
+    if (btnClear) btnClear.classList.toggle('hidden', !demoMode);
     renderMemberFilterStrip();
     populateDestinationTiles();
     if (rerender) {
       renderView();
-      showToast(demoMode ? 'Showing Sample Household (Demo Data)' : 'Returned to live household data', false);
+      showToast(demoMode ? 'Showing Sample Household (Demo Data)' : 'Demo data cleared', false);
+    }
+  }
+
+  function getCustomMembers() {
+    try {
+      const list = JSON.parse(safeStorageGet('fb_custom_members') || '[]');
+      return Array.isArray(list) ? list : [];
+    } catch (_) {
+      return [];
     }
   }
 
   function getActiveCalendars() {
-    return demoMode && demoState ? demoState.calendars : displayCalendars;
+    if (demoMode && demoState) return demoState.calendars;
+    const custom = getCustomMembers().filter(m => m && m.id && !displayCalendars.some(c => c.id === m.id));
+    return displayCalendars.concat(custom);
   }
 
   function getActiveCandidates() {
@@ -414,6 +469,34 @@
     if (!elStatusBadge) return;
     elStatusBadge.className = 'status-badge ' + (state || '');
     if (elStatusText) elStatusText.textContent = text;
+    const btnRetry = document.getElementById('btn-sync-retry');
+    if (btnRetry) btnRetry.classList.toggle('hidden', state !== 'error' && !eventsUnavailable && !candidatesUnavailable);
+    if (!state) {
+      lastSyncedAt = new Date();
+      updateSyncLastTimeLabel();
+    }
+  }
+
+  function updateSyncLastTimeLabel() {
+    const el = document.getElementById('sync-last-time');
+    if (!el) return;
+    if (!lastSyncedAt) { el.textContent = ''; return; }
+    const mins = Math.floor((Date.now() - lastSyncedAt.getTime()) / 60000);
+    el.textContent = mins < 1 ? '· Just now' : mins < 60 ? `· ${mins}m ago` : `· ${formatTimeShort(lastSyncedAt)}`;
+  }
+
+  async function retryAllSync() {
+    updateStatus('syncing', 'Retrying…');
+    eventsUnavailable = false;
+    candidatesUnavailable = false;
+    await loadCalendarsAndTemplates();
+    await fetchCandidates();
+    await renderView();
+    if (!eventsUnavailable && !candidatesUnavailable) {
+      showToast('Synced ✓', false);
+    } else {
+      updateStatus('error', 'Sync failed');
+    }
   }
 
   function setupNetworkMonitoring() {
@@ -1530,17 +1613,20 @@
   async function fetchCandidates() {
     if (demoMode && demoState) {
       candidatesLoaded = true;
+      candidatesUnavailable = false;
       return demoState.candidates;
     }
     try {
       const resp = await fetch('/api/kiosk/candidates', { cache: 'no-store' });
-      if (resp.ok) {
-        const list = await resp.json();
-        pendingCandidates = Array.isArray(list) ? list : [];
-        candidatesLoaded = true;
-      }
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const list = await resp.json();
+      pendingCandidates = Array.isArray(list) ? list : [];
+      candidatesLoaded = true;
+      candidatesUnavailable = false;
     } catch (_) {
       candidatesLoaded = true;
+      candidatesUnavailable = true;
+      updateStatus('error', 'Inbox sync failed');
     }
     return pendingCandidates;
   }
@@ -1793,13 +1879,45 @@
 
     const candidates = getActiveCandidates();
     if (countEl) {
-      if (candidates.length === 0) {
+      if (candidatesUnavailable && !demoMode) {
+      if (countEl) {
+        countEl.textContent = 'Sync error';
+        countEl.className = 'bento-pill bento-pill-coral';
+      }
+      listEl.replaceChildren(createCalmEmptyState(
+        'triage',
+        'Could not check inbox',
+        'Email ingestion had trouble refreshing. Your calendar is still up to date.',
+        'Retry Inbox Sync',
+        () => retryAllSync(),
+        false
+      ));
+      return;
+    }
+
+    if (candidates.length === 0) {
         countEl.textContent = 'Clear';
         countEl.className = 'bento-pill bento-pill-sage';
       } else {
         countEl.textContent = `${candidates.length} to review`;
         countEl.className = 'bento-pill bento-pill-amber';
       }
+    }
+
+    if (candidatesUnavailable && !demoMode) {
+      if (countEl) {
+        countEl.textContent = 'Sync error';
+        countEl.className = 'bento-pill bento-pill-coral';
+      }
+      listEl.replaceChildren(createCalmEmptyState(
+        'triage',
+        'Could not check inbox',
+        'Email ingestion had trouble refreshing. Your calendar is still up to date.',
+        'Retry Inbox Sync',
+        () => retryAllSync(),
+        false
+      ));
+      return;
     }
 
     if (candidates.length === 0) {
@@ -1907,7 +2025,14 @@
         });
         showToast('Turned into task ✓', false);
       } else {
-        showToast('Dismissed from inbox', false);
+        const removed = Object.assign({}, cand);
+        showToast('Dismissed from inbox', () => {
+          if (demoState && !demoState.candidates.some(c => c.id === removed.id)) {
+            demoState.candidates.unshift(removed);
+            renderView(true);
+            showToast('Inbox item restored ✓', false);
+          }
+        });
       }
       renderView(true);
       return;
@@ -1926,8 +2051,20 @@
       }
       const resp = await fetch(endpoint, options);
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const dismissedCand = Object.assign({}, cand);
       pendingCandidates = pendingCandidates.filter(c => c.id !== cand.id);
-      showToast(action === 'dismiss' ? 'Dismissed from inbox' : action === 'task' ? 'Turned into task ✓' : 'Added to calendar ✓', false);
+      if (action === 'dismiss') {
+        showToast('Dismissed from inbox', async () => {
+          const r = await fetch(`/api/kiosk/candidates/${encodeURIComponent(dismissedCand.id)}/restore`, { method: 'POST' });
+          if (r.ok) {
+            pendingCandidates.unshift(dismissedCand);
+            renderView(true);
+            showToast('Inbox item restored ✓', false);
+          }
+        });
+      } else {
+        showToast(action === 'task' ? 'Turned into task ✓' : 'Added to calendar ✓', false);
+      }
       renderView();
     } catch (e) {
       console.warn('Triage action failed:', e);
@@ -2123,13 +2260,26 @@
       row.append(left, ownerChip);
       row.addEventListener('click', () => {
         triggerHaptic(10);
+        const nextDone = !chore.done;
         if (demoMode && demoState) {
           const target = demoState.chores.find(c => c.id === chore.id);
-          if (target) target.done = !target.done;
+          if (target) target.done = nextDone;
         } else {
-          setChoreDoneState(dateKey, chore.id, !chore.done);
+          setChoreDoneState(dateKey, chore.id, nextDone);
         }
         renderChoresCard(dayEvents, dateObj);
+        if (nextDone) {
+          showToast(`Completed "${chore.title}"`, () => {
+            if (demoMode && demoState) {
+              const t = demoState.chores.find(c => c.id === chore.id);
+              if (t) t.done = false;
+            } else {
+              setChoreDoneState(dateKey, chore.id, false);
+            }
+            renderChoresCard(dayEvents, dateObj);
+            showToast('Task restored ✓', false);
+          });
+        }
       });
 
       frag.appendChild(row);
@@ -2391,7 +2541,12 @@
     });
 
     elToastUndoBtn?.addEventListener('click', async () => {
-      if (lastDeletedEvent && lastDeletedEvent.id) {
+      if (typeof pendingUndoFn === 'function') {
+        const fn = pendingUndoFn;
+        pendingUndoFn = null;
+        hideToast();
+        await fn();
+      } else if (lastDeletedEvent && lastDeletedEvent.id) {
         await executeUndo(lastDeletedEvent.id);
       }
     });
@@ -2536,6 +2691,20 @@
   }
 
   async function executeDelete(eventID) {
+    if (demoMode && demoState) {
+      const idx = demoState.events.findIndex(e => e.id === eventID);
+      if (idx >= 0) {
+        const removed = demoState.events.splice(idx, 1)[0];
+        closeEventDetailSheet();
+        renderView(true);
+        showToast('Event deleted', () => {
+          demoState.events.splice(idx, 0, removed);
+          renderView(true);
+          showToast('Event restored ✓', false);
+        });
+      }
+      return;
+    }
     try {
       const resp = await fetch(`/api/events/${encodeURIComponent(eventID)}`, { method: 'DELETE' });
       if (resp.ok) {
@@ -2567,12 +2736,14 @@
 
   function showToast(msg, showUndo) {
     if (!elToastContainer || !elToastMessage) return;
+    pendingUndoFn = typeof showUndo === 'function' ? showUndo : null;
+    const hasUndo = Boolean(showUndo);
     elToastMessage.textContent = msg;
-    if (elToastUndoBtn) elToastUndoBtn.style.display = showUndo ? 'inline-block' : 'none';
+    if (elToastUndoBtn) elToastUndoBtn.style.display = hasUndo ? 'inline-block' : 'none';
     elToastContainer.style.display = 'block';
 
     if (undoTimeout) clearTimeout(undoTimeout);
-    undoTimeout = setTimeout(hideToast, showUndo ? 5000 : 1800);
+    undoTimeout = setTimeout(() => { pendingUndoFn = null; hideToast(); }, hasUndo ? 5000 : 1800);
   }
 
   function hideToast() {
@@ -3736,7 +3907,7 @@
 
   function createEmptyState(iconText, titleText, detailText) {
     if (eventsUnavailable) {
-      return createCalmEmptyState('calendar', 'Calendar unavailable', 'Reconnect to check for plans.', null, null, false);
+      return createCalmEmptyState('calendar', 'Calendar unavailable', 'Could not reach FamilyBoard. Try refreshing.', 'Retry', () => retryAllSync(), false);
     }
     if (eventSearchQuery) {
       return createCalmEmptyState('calendar', 'No matching events', 'Try another search or clear the filter.', null, null, false);
@@ -4151,6 +4322,19 @@
 
     elBg.classList.toggle('zoom');
   }
+
+  window.FamilyBoardKiosk = {
+    getState: () => ({ demoMode, demoState, cachedEvents, displayCalendars, pendingCandidates, currentView, currentDate }),
+    setDemoMode,
+    renderView,
+    renderMemberFilterStrip,
+    updateClock,
+    showToast,
+    applyWallMode,
+    retryAllSync,
+    getActiveCalendars,
+    formatDateForInput
+  };
 
   document.addEventListener('DOMContentLoaded', init);
 })();

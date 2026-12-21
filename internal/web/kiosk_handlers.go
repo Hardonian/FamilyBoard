@@ -893,6 +893,38 @@ func (s *Server) handleAPIDismissCandidate(w http.ResponseWriter, r *http.Reques
 	})
 }
 
+func (s *Server) handleAPIRestoreCandidate(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		writeHardwareError(w, http.StatusBadRequest, "missing candidate id")
+		return
+	}
+
+	cand, err := s.store.GetCandidate(r.Context(), id)
+	if err != nil {
+		slog.Error("Failed to load candidate for restore", "candidate_id", id, "err", err)
+		writeHardwareError(w, http.StatusInternalServerError, "failed to load candidate")
+		return
+	}
+	if cand == nil {
+		writeHardwareError(w, http.StatusNotFound, "candidate not found")
+		return
+	}
+
+	if err := s.store.UpdateCandidateState(r.Context(), cand.ID, models.CandidatePending, "kiosk"); err != nil {
+		slog.Error("Failed to restore kiosk candidate", "candidate_id", cand.ID, "err", err)
+		writeHardwareError(w, http.StatusInternalServerError, "failed to restore candidate")
+		return
+	}
+	s.recordAudit(r, "candidate_restore", "event_candidate", cand.ID, "Restored from kiosk undo toast")
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status":       "pending",
+		"candidate_id": cand.ID,
+	})
+}
+
 func validateEventInput(event *models.Event) error {
 	event.Title = strings.TrimSpace(event.Title)
 	event.CalendarID = strings.TrimSpace(event.CalendarID)

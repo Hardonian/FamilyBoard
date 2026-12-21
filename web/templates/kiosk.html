@@ -7,6 +7,7 @@
       <div class="header-greeting-row">
         <span id="header-greeting" class="header-greeting">Welcome home</span>
         <span id="demo-data-badge" class="demo-data-badge hidden" role="status">Demo Data</span>
+        <button type="button" id="btn-clear-demo-data" class="btn-clear-demo hidden" aria-label="Clear Demo Data">Clear Demo Data</button>
       </div>
       <div id="clock-date" class="header-date">Loading...</div>
       <div id="weather-slot" class="header-weather-slot">
@@ -37,6 +38,8 @@
       <span class="btn-label-desktop">Wall</span>
     </button>
 
+    <button type="button" id="btn-exit-wall-mode" class="btn-icon-pill btn-exit-wall hidden" aria-label="Exit Wall Mode" title="Exit Wall Mode">Exit Wall Mode</button>
+
     <button type="button" id="btn-demo-mode" class="btn-icon-pill btn-demo-toggle" aria-pressed="false" title="Preview sample household data" aria-label="Preview sample household">
       <svg class="kiosk-svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.8L20 10.7l-5 3.6 1.9 5.9L12 16.6 7.1 20.2 9 14.3l-5-3.6 6.1-1.9z"></path></svg>
       <span class="btn-label-desktop">Sample</span>
@@ -50,6 +53,8 @@
     <div id="status-badge" class="status-badge" title="Appliance sync status" role="status" aria-live="polite">
       <span class="status-dot"></span>
       <span id="status-text">Synced</span>
+      <span id="sync-last-time" class="sync-last-time"></span>
+      <button type="button" id="btn-sync-retry" class="btn-sync-retry hidden" aria-label="Retry sync">Retry</button>
     </div>
 
     <button type="button" id="btn-toggle-photo-frame" class="btn btn-secondary btn-frame-toggle" title="Ambient Photo Frame (Key: P)" aria-label="Toggle ambient photo frame">Frame <kbd class="btn-kbd-badge" aria-hidden="true">P</kbd></button>
@@ -80,6 +85,18 @@
     </div>
     <div class="member-filter-meta" id="member-filter-meta"></div>
   </div>
+
+  <!-- Fast Single-Input Quick-Add Bar -->
+  <form id="quick-add-bar" class="quick-add-bar" aria-label="Quick add task, note, or reminder">
+    <div class="quick-add-kinds" role="group" aria-label="Item type">
+      <button type="button" class="quick-kind-btn active" data-quick-kind="task" aria-pressed="true">Task</button>
+      <button type="button" class="quick-kind-btn" data-quick-kind="note" aria-pressed="false">Note</button>
+      <button type="button" class="quick-kind-btn" data-quick-kind="reminder" aria-pressed="false">Reminder</button>
+    </div>
+    <label for="quick-add-input" class="sr-only">Quick add item</label>
+    <input type="text" id="quick-add-input" class="quick-add-input" placeholder="Quick add a task, note, or reminder… (press Enter)" autocomplete="off">
+    <button type="submit" id="btn-quick-add-submit" class="btn btn-primary quick-add-submit">Add</button>
+  </form>
 
   <div class="kiosk-workspace-row">
     <!-- Calendar Main Pane -->
@@ -146,7 +163,7 @@
 
         <div class="bento-command-grid">
           <!-- Primary Column: Chronological Timeline -->
-          <section class="bento-card" aria-labelledby="bento-timeline-heading">
+          <section class="bento-card" data-board-section="timeline" aria-labelledby="bento-timeline-heading">
             <div class="bento-card-header">
               <div class="bento-card-title-group">
                 <h3 id="bento-timeline-heading" class="bento-card-title">Today’s Timeline</h3>
@@ -160,7 +177,7 @@
           <!-- Secondary Column: Smart Inbox Triage + Dinner Anchor + Chores -->
           <div class="bento-col-stack">
             <!-- Smart Inbox Triage Card -->
-            <section class="bento-card" aria-labelledby="bento-triage-heading">
+            <section class="bento-card" data-board-section="triage" aria-labelledby="bento-triage-heading">
               <div class="bento-card-header">
                 <div class="bento-card-title-group">
                   <h3 id="bento-triage-heading" class="bento-card-title">Smart Inbox Triage</h3>
@@ -171,7 +188,7 @@
             </section>
 
             <!-- Dinner & Household Anchor Card -->
-            <section class="bento-card" aria-labelledby="bento-dinner-heading">
+            <section class="bento-card" data-board-section="dinner" aria-labelledby="bento-dinner-heading">
               <div class="bento-card-header">
                 <div class="bento-card-title-group">
                   <h3 id="bento-dinner-heading" class="bento-card-title">Tonight’s Dinner</h3>
@@ -182,7 +199,7 @@
             </section>
 
             <!-- Chores & Shared Tasks Card -->
-            <section class="bento-card" aria-labelledby="bento-chores-heading">
+            <section class="bento-card" data-board-section="chores" aria-labelledby="bento-chores-heading">
               <div class="bento-card-header">
                 <div class="chores-progress-head">
                   <div class="chore-ring-wrap" aria-hidden="true">
@@ -719,6 +736,79 @@
   </div>
 </div>
 
+<!-- 60-Second First-Run Onboarding Modal -->
+<div id="onboarding-modal" class="modal-overlay hidden" aria-hidden="true">
+  <div class="modal-dialog ob-dialog" role="dialog" aria-modal="true" aria-labelledby="ob-title">
+    <div class="ob-header">
+      <div>
+        <div class="ob-eyebrow" id="ob-step-label">Step 1 of 3 · Welcome to FamilyBoard</div>
+        <h2 id="ob-title" class="ob-title">Name your household</h2>
+      </div>
+      <button type="button" id="btn-ob-skip" class="btn btn-secondary ob-skip-btn">Skip</button>
+    </div>
+
+    <div class="ob-progress" aria-hidden="true">
+      <span class="ob-dot active" data-ob-dot="1"></span>
+      <span class="ob-dot" data-ob-dot="2"></span>
+      <span class="ob-dot" data-ob-dot="3"></span>
+    </div>
+
+    <div class="ob-body">
+      <!-- Step 1: Household & Members -->
+      <div class="ob-step" data-ob-step="1">
+        <label class="modal-section-title" for="ob-household-name">Household name</label>
+        <input type="text" id="ob-household-name" class="form-input-lg" placeholder="e.g. The Hardie Home" maxlength="60" autocomplete="off">
+
+        <label class="modal-section-title" for="ob-member-name">Add family members</label>
+        <div class="ob-member-add-row">
+          <input type="text" id="ob-member-name" class="form-input-lg" placeholder="Name (e.g. Alex, Sam)" maxlength="32" autocomplete="off">
+          <button type="button" id="btn-ob-add-member" class="btn btn-secondary ob-add-member-btn">+ Add</button>
+        </div>
+        <div class="ob-color-row" id="ob-color-row" role="radiogroup" aria-label="Avatar color">
+          <button type="button" class="ob-color-dot selected" data-color="#4f46e5" aria-label="Indigo" aria-checked="true" role="radio" style="background:#4f46e5"></button>
+          <button type="button" class="ob-color-dot" data-color="#0284c7" aria-label="Sky" aria-checked="false" role="radio" style="background:#0284c7"></button>
+          <button type="button" class="ob-color-dot" data-color="#059669" aria-label="Sage" aria-checked="false" role="radio" style="background:#059669"></button>
+          <button type="button" class="ob-color-dot" data-color="#d97706" aria-label="Amber" aria-checked="false" role="radio" style="background:#d97706"></button>
+          <button type="button" class="ob-color-dot" data-color="#db2777" aria-label="Rose" aria-checked="false" role="radio" style="background:#db2777"></button>
+          <button type="button" class="ob-color-dot" data-color="#0d9488" aria-label="Teal" aria-checked="false" role="radio" style="background:#0d9488"></button>
+        </div>
+        <div id="ob-members-list" class="ob-members-list" aria-live="polite"></div>
+      </div>
+
+      <!-- Step 2: Board Sections -->
+      <div class="ob-step hidden" data-ob-step="2">
+        <p class="ob-sub">Choose which sections appear on your Today command board. You can change these anytime.</p>
+        <div class="ob-sections-grid">
+          <label class="ob-section-toggle"><input type="checkbox" data-ob-section="timeline" checked><span><strong>Today’s Timeline</strong><small>Events, overlaps &amp; up-next cue</small></span></label>
+          <label class="ob-section-toggle"><input type="checkbox" data-ob-section="triage" checked><span><strong>Smart Inbox Triage</strong><small>One-tap review for school &amp; sports emails</small></span></label>
+          <label class="ob-section-toggle"><input type="checkbox" data-ob-section="dinner" checked><span><strong>Tonight’s Dinner</strong><small>Meal plan &amp; grocery reminders</small></span></label>
+          <label class="ob-section-toggle"><input type="checkbox" data-ob-section="chores" checked><span><strong>Chores &amp; Tasks</strong><small>Shared progress ring &amp; check-offs</small></span></label>
+        </div>
+      </div>
+
+      <!-- Step 3: Start Fresh vs Sample Household -->
+      <div class="ob-step hidden" data-ob-step="3">
+        <p class="ob-sub">How would you like to begin?</p>
+        <div class="ob-choice-grid">
+          <button type="button" id="btn-ob-start-fresh" class="ob-choice-card">
+            <strong>Start Fresh</strong>
+            <span>Open your clean household board and add your own plans.</span>
+          </button>
+          <button type="button" id="btn-ob-explore-sample" class="ob-choice-card ob-choice-sample">
+            <span class="ob-choice-head"><strong>Explore Sample Household</strong><span class="demo-data-badge">Demo Data</span></span>
+            <span>Preview events, dinner, chores &amp; inbox triage. Clear anytime in one tap.</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-actions ob-footer">
+      <button type="button" id="btn-ob-back" class="btn btn-secondary hidden">Back</button>
+      <button type="button" id="btn-ob-next" class="btn btn-primary">Next</button>
+    </div>
+  </div>
+</div>
+
 <!-- Ambient Digital Photo Frame Screensaver (FotoCube Mode) -->
 <div id="photo-frame-screensaver" class="photo-frame-screensaver hidden" aria-hidden="true">
   <div id="photo-frame-bg" class="photo-frame-bg"></div>
@@ -742,4 +832,5 @@
 
 {{define "scripts"}}
 <script src="{{asset "/static/js/kiosk.js"}}"></script>
+<script src="{{asset "/static/js/kiosk-polish.js"}}"></script>
 {{end}}

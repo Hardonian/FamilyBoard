@@ -189,6 +189,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/kiosk/candidates", s.requireApplianceAccess(s.handleAPIGetCandidates))
 	s.mux.HandleFunc("POST /api/kiosk/candidates/{id}/approve", s.requireKioskWriteAccess(s.handleAPIApproveCandidate))
 	s.mux.HandleFunc("POST /api/kiosk/candidates/{id}/dismiss", s.requireKioskWriteAccess(s.handleAPIDismissCandidate))
+	s.mux.HandleFunc("POST /api/kiosk/candidates/{id}/restore", s.requireKioskWriteAccess(s.handleAPIRestoreCandidate))
 	s.mux.HandleFunc("GET /api/events/stream", s.handleSSEStream)
 	s.mux.HandleFunc("GET /api/system/status", s.requireApplianceAccess(s.handleAPISystemStatus))
 
