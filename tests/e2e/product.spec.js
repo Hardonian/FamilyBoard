@@ -106,3 +106,96 @@ test('calm home os bento command grid, demo mode, member filter, and responsive 
     }
   }
 });
+
+test('first-run onboarding, quick-add bar, undo toasts, wall mode, sync retry, and webmanifest', async ({ page, request }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop-chromium', 'runs once on desktop chromium');
+
+  // 1. Verify manifest.webmanifest
+  const manifestResp = await request.get('/manifest.webmanifest');
+  expect(manifestResp.ok()).toBeTruthy();
+  const manifest = await manifestResp.json();
+  expect(manifest.name).toBe('FamilyBoard');
+  expect(manifest.display).toBe('standalone');
+  expect(Array.isArray(manifest.icons) && manifest.icons.length > 0).toBeTruthy();
+
+  // 2. 3-step onboarding flow & persistence
+  await page.goto('/?view=today&onboarding=1');
+  await expect(page.locator('#onboarding-modal')).toBeVisible();
+  await page.locator('#ob-household-name').fill('The Maple House');
+  await page.locator('#ob-member-name').fill('Sam');
+  await page.locator('#ob-color-row .ob-color-dot').nth(2).click();
+  await page.locator('#btn-ob-add-member').click();
+  await expect(page.locator('#ob-members-list .ob-member-chip')).toHaveCount(1);
+
+  await page.locator('#btn-ob-next').click();
+  await page.locator('input[data-ob-section="dinner"]').uncheck();
+  await page.locator('#btn-ob-next').click();
+  await page.locator('#btn-ob-explore-sample').click();
+
+  await expect(page.locator('#onboarding-modal')).toBeHidden();
+  await expect(page.locator('#demo-data-badge')).toBeVisible();
+  await expect(page.locator('#btn-clear-demo-data')).toBeVisible();
+  await expect(page.locator('[data-board-section="dinner"]')).toBeHidden();
+  await expect(page.locator('#header-greeting')).toContainText('The Maple House');
+
+  // 3. Quick-Add bar (Enter to add task + 5s Undo toast)
+  const initialChores = await page.locator('.chore-row').count();
+  await page.locator('#quick-add-input').fill('Water patio plants');
+  await page.locator('#quick-add-input').press('Enter');
+  await expect(page.locator('.chore-row')).toHaveCount(initialChores + 1);
+  await expect(page.locator('#toast-undo-btn')).toBeVisible();
+  await page.locator('#toast-undo-btn').click();
+  await expect(page.locator('.chore-row')).toHaveCount(initialChores);
+
+  // 4. Undo toast on dismissing Inbox Triage item
+  const triageBefore = await page.locator('.triage-item-card').count();
+  await page.locator('.triage-btn-dismiss').first().click();
+  await expect(page.locator('.triage-item-card')).toHaveCount(triageBefore - 1);
+  await expect(page.locator('#toast-undo-btn')).toBeVisible();
+  await page.locator('#toast-undo-btn').click();
+  await expect(page.locator('.triage-item-card')).toHaveCount(triageBefore);
+
+  // 5. Undo toast on completing a chore
+  const doneBefore = await page.locator('.chore-row.is-done').count();
+  await page.locator('.chore-row:not(.is-done)').first().click();
+  await expect(page.locator('.chore-row.is-done')).toHaveCount(doneBefore + 1);
+  await expect(page.locator('#toast-undo-btn')).toBeVisible();
+  await page.locator('#toast-undo-btn').click();
+  await expect(page.locator('.chore-row.is-done')).toHaveCount(doneBefore);
+
+  // 6. Wall Mode toggle & one-tap Exit Wall Mode
+  await page.locator('#btn-toggle-wall-mode').click();
+  await expect(page.locator('body')).toHaveClass(/wall-mode/);
+  await expect(page.locator('#btn-exit-wall-mode')).toBeVisible();
+  await page.locator('#btn-exit-wall-mode').click();
+  await expect(page.locator('body')).not.toHaveClass(/wall-mode/);
+
+  // 7. Permanent one-tap Clear Demo Data
+  await page.locator('#btn-clear-demo-data').click();
+  await expect(page.locator('#demo-data-badge')).toBeHidden();
+
+  // 8. Reload confirms onboarding does not reappear for returning users
+  await page.goto('/?view=today');
+  await expect(page.locator('#onboarding-modal')).toBeHidden();
+
+  // 9. Honest error state + friendly Retry button when inbox ingestion fails
+  await page.evaluate(async () => {
+    if ('serviceWorker' in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map(r => r.unregister()));
+    }
+  });
+  let simulateOutage = true;
+  await page.route('**/api/kiosk/candidates', route => {
+    if (simulateOutage) {
+      return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"unavailable"}' });
+    }
+    return route.continue();
+  });
+  await page.goto('/?view=today');
+  await expect(page.locator('#btn-sync-retry')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Retry Inbox Sync' })).toBeVisible();
+  simulateOutage = false;
+  await page.locator('#btn-sync-retry').click();
+  await expect(page.locator('#btn-sync-retry')).toBeHidden();
+});

@@ -6904,6 +6904,12 @@ body.wall-mode .header-date {
   cursor: pointer;
   padding: 0;
 }
+.ob-color-dot[data-color="#4f46e5"] { background: #4f46e5; }
+.ob-color-dot[data-color="#0284c7"] { background: #0284c7; }
+.ob-color-dot[data-color="#059669"] { background: #059669; }
+.ob-color-dot[data-color="#d97706"] { background: #d97706; }
+.ob-color-dot[data-color="#db2777"] { background: #db2777; }
+.ob-color-dot[data-color="#0d9488"] { background: #0d9488; }
 .ob-color-dot.selected {
   border-color: var(--text-primary);
   box-shadow: 0 0 0 2px var(--bg-surface) inset;
@@ -6975,6 +6981,12 @@ body.wall-mode .header-date {
 .ob-footer { justify-content: flex-end; gap: 8px; }
 
 @media (max-width: 768px) {
+  .kiosk-header { flex-wrap: wrap; max-width: 100%; }
+  .header-clock-section { min-width: 0; max-width: 100%; }
+  .header-greeting-row { flex-wrap: wrap; gap: 6px; }
+  .header-controls { flex-wrap: wrap; max-width: 100%; }
+  .sync-last-time { display: none; }
+  .btn-clear-demo { padding: 4px 10px; font-size: 0.76rem; }
   .quick-add-bar { padding: 8px 12px; }
   .quick-add-kinds { width: 100%; }
   .quick-kind-btn { flex: 1; }

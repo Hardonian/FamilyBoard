@@ -1168,3 +1168,53 @@ func TestWeb_KioskJumpDateAndDuplicateButtons(t *testing.T) {
 		}
 	}
 }
+
+func TestWeb_CandidateDismissAndRestore(t *testing.T) {
+	srv, store, cleanup := setupTestServer(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	cand := &models.EventCandidate{
+		ID:              "cand-undo-1",
+		Title:           "School Science Fair",
+		StartAt:         time.Now().Add(24 * time.Hour),
+		EndAt:           time.Now().Add(26 * time.Hour),
+		Confidence:      0.92,
+		State:           models.CandidatePending,
+		SourceMessageID: "msg-undo-1",
+		SourceSubject:   "Science Fair",
+		SourceSender:    "school@example.org",
+		CreatedAt:       time.Now(),
+	}
+	if err := store.CreateEventCandidate(ctx, cand); err != nil {
+		t.Fatalf("insert candidate: %v", err)
+	}
+
+	// Dismiss from localhost (kiosk write access)
+	req := httptest.NewRequest(http.MethodPost, "/api/kiosk/candidates/cand-undo-1/dismiss", nil)
+	req.RemoteAddr = "127.0.0.1:12345"
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("dismiss candidate status = %d, want 200: %s", w.Code, w.Body.String())
+	}
+
+	got, err := store.GetCandidate(ctx, "cand-undo-1")
+	if err != nil || got == nil || got.State != models.CandidateRejected {
+		t.Fatalf("expected candidate rejected after dismiss, got %+v (err=%v)", got, err)
+	}
+
+	// Restore via undo endpoint
+	req2 := httptest.NewRequest(http.MethodPost, "/api/kiosk/candidates/cand-undo-1/restore", nil)
+	req2.RemoteAddr = "127.0.0.1:12345"
+	w2 := httptest.NewRecorder()
+	srv.ServeHTTP(w2, req2)
+	if w2.Code != http.StatusOK {
+		t.Fatalf("restore candidate status = %d, want 200: %s", w2.Code, w2.Body.String())
+	}
+
+	got2, err := store.GetCandidate(ctx, "cand-undo-1")
+	if err != nil || got2 == nil || got2.State != models.CandidatePending {
+		t.Fatalf("expected candidate pending after restore, got %+v (err=%v)", got2, err)
+	}
+}
