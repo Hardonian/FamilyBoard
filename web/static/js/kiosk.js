@@ -1878,32 +1878,6 @@
     if (!listEl) return;
 
     const candidates = getActiveCandidates();
-    if (countEl) {
-      if (candidatesUnavailable && !demoMode) {
-      if (countEl) {
-        countEl.textContent = 'Sync error';
-        countEl.className = 'bento-pill bento-pill-coral';
-      }
-      listEl.replaceChildren(createCalmEmptyState(
-        'triage',
-        'Could not check inbox',
-        'Email ingestion had trouble refreshing. Your calendar is still up to date.',
-        'Retry Inbox Sync',
-        () => retryAllSync(),
-        false
-      ));
-      return;
-    }
-
-    if (candidates.length === 0) {
-        countEl.textContent = 'Clear';
-        countEl.className = 'bento-pill bento-pill-sage';
-      } else {
-        countEl.textContent = `${candidates.length} to review`;
-        countEl.className = 'bento-pill bento-pill-amber';
-      }
-    }
-
     if (candidatesUnavailable && !demoMode) {
       if (countEl) {
         countEl.textContent = 'Sync error';
@@ -1918,6 +1892,16 @@
         false
       ));
       return;
+    }
+
+    if (countEl) {
+      if (candidates.length === 0) {
+        countEl.textContent = 'Clear';
+        countEl.className = 'bento-pill bento-pill-sage';
+      } else {
+        countEl.textContent = `${candidates.length} to review`;
+        countEl.className = 'bento-pill bento-pill-amber';
+      }
     }
 
     if (candidates.length === 0) {
