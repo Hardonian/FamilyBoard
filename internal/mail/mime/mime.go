@@ -3,7 +3,6 @@ package mime
 import (
 	"bytes"
 	"errors"
-	"fmt"
 	"html"
 	"io"
 	"mime"
@@ -56,9 +55,12 @@ func (p *Parser) Parse(rawMIME []byte) (*ParsedMessage, error) {
 	reader := bytes.NewReader(rawMIME)
 	msg, err := mail.ReadMessage(reader)
 	if err != nil {
-		return nil, fmt.Errorf("read mime message: %w", err)
+		return nil, errors.New("invalid MIME message")
 	}
 
+	if len(msg.Header["From"]) > 1 || len(msg.Header["Content-Type"]) > 1 {
+		return nil, errors.New("ambiguous message headers")
+	}
 	wordDecoder := &mime.WordDecoder{}
 	subject, _ := wordDecoder.DecodeHeader(msg.Header.Get("Subject"))
 	from, _ := wordDecoder.DecodeHeader(msg.Header.Get("From"))
@@ -96,10 +98,20 @@ func (p *Parser) Parse(rawMIME []byte) (*ParsedMessage, error) {
 
 	// Bound final body size
 	if int64(len(parsed.TextBody)) > p.maxBodyBytes {
-		parsed.TextBody = parsed.TextBody[:p.maxBodyBytes]
+		return nil, ErrMessageTooLarge
 	}
 
 	return parsed, nil
+}
+
+func hasClosingBoundary(data []byte, boundary string) bool {
+	closeLine := []byte("--" + boundary + "--")
+	for line := range bytes.Lines(data) {
+		if bytes.Equal(bytes.TrimRight(line, " \t\r\n"), closeLine) {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *Parser) parsePart(body io.Reader, contentTypeHeader string, depth int, textParts, htmlParts *[]string, icsParts *[][]byte) error {
@@ -109,22 +121,28 @@ func (p *Parser) parsePart(body io.Reader, contentTypeHeader string, depth int, 
 
 	mediaType, params, err := mime.ParseMediaType(contentTypeHeader)
 	if err != nil {
-		mediaType = "text/plain"
+		return errors.New("invalid MIME content type")
 	}
 
 	if strings.HasPrefix(mediaType, "multipart/") {
 		boundary := params["boundary"]
 		if boundary == "" {
-			return nil
+			return errors.New("missing MIME boundary")
 		}
-		mr := multipart.NewReader(body, boundary)
+		// NextPart can return EOF halfway through the final part headers.
+		// Require the closing delimiter before accepting any earlier invitation.
+		data, err := io.ReadAll(body)
+		if err != nil || !hasClosingBoundary(data, boundary) {
+			return errors.New("incomplete multipart message")
+		}
+		mr := multipart.NewReader(bytes.NewReader(data), boundary)
 		for {
 			part, err := mr.NextPart()
 			if err == io.EOF {
 				break
 			}
 			if err != nil {
-				return nil // Stop cleanly on malformed boundaries
+				return errors.New("invalid MIME boundary")
 			}
 
 			partCT := part.Header.Get("Content-Type")
@@ -137,41 +155,38 @@ func (p *Parser) parsePart(body io.Reader, contentTypeHeader string, depth int, 
 			_, dispParams, _ := mime.ParseMediaType(disp)
 			filename := strings.ToLower(dispParams["filename"])
 
-			if strings.HasSuffix(filename, ".ics") || strings.EqualFold(mediaType, "text/calendar") {
-				icsData, _ := io.ReadAll(io.LimitReader(part, p.maxBodyBytes))
-				*icsParts = append(*icsParts, icsData)
-				continue
+			if strings.HasSuffix(filename, ".ics") {
+				partCT = "text/calendar"
 			}
-
-			_ = p.parsePart(part, partCT, depth+1, textParts, htmlParts, icsParts)
+			if err := p.parsePart(part, partCT, depth+1, textParts, htmlParts, icsParts); err != nil {
+				return err
+			}
 		}
 		return nil
 	}
 
-	if strings.EqualFold(mediaType, "text/calendar") {
-		data, err := io.ReadAll(io.LimitReader(body, p.maxBodyBytes))
-		if err == nil && len(data) > 0 {
-			*icsParts = append(*icsParts, data)
-		}
+	if mediaType != "text/calendar" && mediaType != "text/plain" && mediaType != "text/html" {
 		return nil
 	}
-
-	if strings.EqualFold(mediaType, "text/plain") {
-		data, err := io.ReadAll(io.LimitReader(body, p.maxBodyBytes))
-		if err == nil && len(data) > 0 {
-			*textParts = append(*textParts, string(data))
-		}
+	// Never extract an invitation from a truncated part.
+	data, err := io.ReadAll(io.LimitReader(body, p.maxBodyBytes+1))
+	if err != nil {
+		return errors.New("incomplete MIME part")
+	}
+	if int64(len(data)) > p.maxBodyBytes {
+		return ErrMessageTooLarge
+	}
+	if len(data) == 0 {
 		return nil
 	}
-
-	if strings.EqualFold(mediaType, "text/html") {
-		data, err := io.ReadAll(io.LimitReader(body, p.maxBodyBytes))
-		if err == nil && len(data) > 0 {
-			*htmlParts = append(*htmlParts, string(data))
-		}
-		return nil
+	switch mediaType {
+	case "text/calendar":
+		*icsParts = append(*icsParts, data)
+	case "text/plain":
+		*textParts = append(*textParts, string(data))
+	case "text/html":
+		*htmlParts = append(*htmlParts, string(data))
 	}
-
 	return nil
 }
 

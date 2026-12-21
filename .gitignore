@@ -31,6 +31,8 @@ go.work.sum
 
 # Local environment and runtime state
 .env
+.env.*
+!.env.example
 config.toml
 *.db
 *.db-wal

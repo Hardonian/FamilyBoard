@@ -1,10 +1,12 @@
 package candidates
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	netmail "net/mail"
 	"strings"
 	"time"
 
@@ -53,7 +55,6 @@ func NewPipeline(
 
 // ProcessRawEmail executes the end-to-end ingestion pipeline on a single email.
 func (p *Pipeline) ProcessRawEmail(ctx context.Context, raw mail.RawEmail, mailSourceID string) error {
-	// 1. Check if already processed
 	alreadyProcessed, err := p.store.IsMessageProcessed(ctx, raw.Provider, raw.ProviderMessageID)
 	if err != nil {
 		return fmt.Errorf("check message processed: %w", err)
@@ -62,233 +63,216 @@ func (p *Pipeline) ProcessRawEmail(ctx context.Context, raw mail.RawEmail, mailS
 		return nil
 	}
 
-	contentHash := dedupe.ComputeContentHash(raw.RawMIME)
-
-	// 2. MIME Parsing
-	parsedMIME, err := p.mimeParser.Parse(raw.RawMIME)
+	msg := models.ProcessedMessage{
+		Provider: raw.Provider, ProviderMessageID: raw.ProviderMessageID, MailSourceID: mailSourceID,
+		ReceivedAt: raw.ReceivedAt, ContentHash: dedupe.ComputeContentHash(raw.RawMIME),
+	}
+	parsed, err := p.mimeParser.Parse(raw.RawMIME)
 	if err != nil {
-		slog.Warn("MIME parsing failed for email", "msg_id", raw.ProviderMessageID, "err", err)
-		// Record processed with error state to prevent infinite reprocessing loop
-		_ = p.store.RecordProcessedMessage(ctx, &models.ProcessedMessage{
-			ID:                fmt.Sprintf("msg-%d", time.Now().UnixNano()),
-			Provider:          raw.Provider,
-			ProviderMessageID: raw.ProviderMessageID,
-			MailSourceID:      mailSourceID,
-			ReceivedAt:        raw.ReceivedAt,
-			ContentHash:       contentHash,
-			ProcessingState:   "error",
-			LastError:         err.Error(),
-		})
+		msg.LastError = "MIME parsing failed"
+		p.record(ctx, msg, "error")
 		return err
 	}
-
-	// 3. Resolve target calendar
-	defaultCal, err := p.store.GetDefaultWriteCalendar(ctx)
+	cal, err := p.store.GetDefaultWriteCalendar(ctx)
 	if err != nil {
 		return fmt.Errorf("get default write calendar: %w", err)
 	}
-	targetCalendarID := ""
-	if defaultCal != nil {
-		targetCalendarID = defaultCal.ID
-	}
-
-	var candidates []*models.EventCandidate
-
-	// 4. Check for attached/inline ICS calendar
-	if len(parsedMIME.ICSContents) > 0 {
-		for _, icsBytes := range parsedMIME.ICSContents {
-			cal, err := ics.Parse(icsBytes)
-			if err != nil || cal == nil {
-				continue
-			}
-			for _, ev := range cal.Events {
-				if ev.Status == "cancelled" {
-					continue
-				}
-				cand := &models.EventCandidate{
-					ID:                  fmt.Sprintf("cand-%d", time.Now().UnixNano()),
-					SourceProvider:      raw.Provider,
-					SourceAccount:       raw.Sender,
-					SourceMessageID:     raw.ProviderMessageID,
-					SourceSender:        parsedMIME.Sender,
-					SourceSubject:       parsedMIME.Subject,
-					Title:               ev.Summary,
-					Description:         ev.Description,
-					Location:            ev.Location,
-					StartAt:             ev.StartAt,
-					EndAt:               ev.EndAt,
-					Timezone:            ev.Timezone,
-					AllDay:              ev.AllDay,
-					Confidence:          0.98, // High confidence for structured RFC 5545
-					ParserMethod:        "ics",
-					SuggestedCalendarID: targetCalendarID,
-					State:               models.CandidatePending,
-					CreatedAt:           time.Now(),
-				}
-				candidates = append(candidates, cand)
-			}
-		}
-	}
-
-	// 5. If no ICS events found, run deterministic natural language parser
-	if len(candidates) == 0 && parsedMIME.TextBody != "" {
-		parsedEvent, err := p.nlParser.Parse(parsedMIME.TextBody, parsedMIME.Subject, raw.ReceivedAt)
-		if err == nil && parsedEvent != nil && parsedEvent.Confidence >= 0.40 {
-			ambiguityReason := ""
-			if len(parsedEvent.AmbiguityReasons) > 0 {
-				ambiguityReason = strings.Join(parsedEvent.AmbiguityReasons, "; ")
-			}
-			cand := &models.EventCandidate{
-				ID:                  fmt.Sprintf("cand-%d", time.Now().UnixNano()),
-				SourceProvider:      raw.Provider,
-				SourceAccount:       raw.Sender,
-				SourceMessageID:     raw.ProviderMessageID,
-				SourceSender:        parsedMIME.Sender,
-				SourceSubject:       parsedMIME.Subject,
-				Title:               parsedEvent.Title,
-				Description:         parsedEvent.Description,
-				Location:            parsedEvent.Location,
-				StartAt:             parsedEvent.StartAt,
-				EndAt:               parsedEvent.EndAt,
-				Timezone:            parsedEvent.Timezone,
-				AllDay:              parsedEvent.AllDay,
-				Confidence:          parsedEvent.Confidence,
-				ParserMethod:        "deterministic_nl",
-				AmbiguityReason:     ambiguityReason,
-				SuggestedCalendarID: targetCalendarID,
-				State:               models.CandidatePending,
-				CreatedAt:           time.Now(),
-			}
-			candidates = append(candidates, cand)
-		} else if p.aiParser != nil {
-			// 6. Optional LAN AI Fallback (if enabled)
-			aiEvent, err := p.aiParser.Parse(ctx, parsedMIME.TextBody, p.defaultTZ)
-			if err == nil && aiEvent != nil && aiEvent.Confidence >= 0.60 {
-				cand := &models.EventCandidate{
-					ID:                  fmt.Sprintf("cand-%d", time.Now().UnixNano()),
-					SourceProvider:      raw.Provider,
-					SourceAccount:       raw.Sender,
-					SourceMessageID:     raw.ProviderMessageID,
-					SourceSender:        parsedMIME.Sender,
-					SourceSubject:       parsedMIME.Subject,
-					Title:               aiEvent.Title,
-					Location:            aiEvent.Location,
-					StartAt:             aiEvent.StartAt,
-					EndAt:               aiEvent.EndAt,
-					Timezone:            aiEvent.Timezone,
-					AllDay:              aiEvent.AllDay,
-					Confidence:          aiEvent.Confidence,
-					ParserMethod:        "lan_llm",
-					SuggestedCalendarID: targetCalendarID,
-					State:               models.CandidatePending,
-					CreatedAt:           time.Now(),
-				}
-				candidates = append(candidates, cand)
-			}
-		}
-	}
-
-	if len(candidates) == 0 {
-		// Ignored email (not a calendar event)
-		_ = p.store.RecordProcessedMessage(ctx, &models.ProcessedMessage{
-			ID:                fmt.Sprintf("msg-%d", time.Now().UnixNano()),
-			Provider:          raw.Provider,
-			ProviderMessageID: raw.ProviderMessageID,
-			MailSourceID:      mailSourceID,
-			ReceivedAt:        raw.ReceivedAt,
-			ContentHash:       contentHash,
-			ProcessingState:   "ignored",
-			ParserVersion:     "1.0",
-		})
+	items := p.extractCandidates(ctx, parsed, raw.ReceivedAt)
+	if len(items) == 0 {
+		p.record(ctx, msg, "ignored")
 		return nil
 	}
 
-	// 7. Check Sender Trust & Deduplication for each candidate
-	isTrustedSender, _ := p.policyEngine.IsSenderTrusted(ctx, parsedMIME.Sender)
+	trusted := p.trustedSender(ctx, parsed.Sender, raw.Sender)
+	for i := range items {
+		cand := withSource(items[i], raw, parsed, cal, time.Now())
+		p.evaluate(ctx, &cand, trusted)
+		p.persist(ctx, msg, &cand)
+	}
+	return nil
+}
 
-	for _, cand := range candidates {
-		dedupeResult, _ := p.dedupeEngine.CheckEventDuplicate(ctx, cand.SuggestedCalendarID, "", cand.Title, cand.StartAt)
-		isDuplicate := (dedupeResult != nil && dedupeResult.IsDuplicate)
+func withSource(c models.EventCandidate, raw mail.RawEmail, parsed *mime.ParsedMessage, cal *models.Calendar, now time.Time) models.EventCandidate {
+	c.ID = fmt.Sprintf("cand-%d", now.UnixNano())
+	c.CreatedAt = now
+	c.State = models.CandidatePending
+	c.SourceProvider = raw.Provider
+	c.SourceAccount = raw.Sender
+	c.SourceMessageID = raw.ProviderMessageID
+	c.SourceSender = parsed.Sender
+	c.SourceSubject = parsed.Subject
+	if cal != nil {
+		c.SuggestedCalendarID = cal.ID
+	}
+	return c
+}
 
-		// 8. Policy Evaluation
-		finalState, policyReason := p.policyEngine.Evaluate(cand, isTrustedSender, isDuplicate)
-		cand.State = finalState
+// The general ICS parser tolerates a missing calendar wrapper. Ingestion
+// must not promote an incomplete attachment or fall back to its cover text.
+func completeCalendar(part []byte) bool {
+	part = bytes.TrimSpace(bytes.TrimPrefix(part, []byte("\xef\xbb\xbf")))
+	first, _, _ := bytes.Cut(part, []byte("\n"))
+	last := part[bytes.LastIndexByte(part, '\n')+1:]
+	return bytes.EqualFold(bytes.TrimSpace(first), []byte("BEGIN:VCALENDAR")) &&
+		bytes.EqualFold(bytes.TrimSpace(last), []byte("END:VCALENDAR"))
+}
 
-		if isDuplicate {
-			cand.AmbiguityReason = dedupeResult.Reason
-		} else if policyReason != "" && finalState == models.CandidatePending {
-			if cand.AmbiguityReason != "" {
-				cand.AmbiguityReason += "; " + policyReason
-			} else {
-				cand.AmbiguityReason = policyReason
-			}
+func calendarCandidates(parts [][]byte) ([]models.EventCandidate, bool) {
+	var items []models.EventCandidate
+	for _, part := range parts {
+		if !completeCalendar(part) {
+			return nil, false
 		}
-
-		if err := p.store.CreateEventCandidate(ctx, cand); err != nil {
-			slog.Warn("Failed to persist event candidate", "cand_id", cand.ID, "err", err)
-			continue
+		cal, err := ics.Parse(part)
+		if err != nil || cal == nil {
+			return nil, false
 		}
-
-		var createdEventID *string
-
-		// 9. If Auto-Approved -> Create Local Event & Enqueue Outbound Mutation!
-		if finalState == models.CandidateAutoApproved && cand.SuggestedCalendarID != "" {
-			eventID := fmt.Sprintf("evt-local-%d", time.Now().UnixNano())
-			createdEventID = &eventID
-			now := time.Now()
-
-			localEvent := &models.Event{
-				ID:             eventID,
-				Provider:       "google",
-				CalendarID:     cand.SuggestedCalendarID,
-				Title:          cand.Title,
-				Description:    cand.Description,
-				Location:       cand.Location,
-				StartAt:        cand.StartAt,
-				EndAt:          cand.EndAt,
-				Timezone:       cand.Timezone,
-				AllDay:         cand.AllDay,
-				Status:         "confirmed",
-				Source:         "email_candidate",
-				LocalCreatedAt: now,
-				LocalUpdatedAt: now,
+		for _, ev := range cal.Events {
+			if ev.Status == "cancelled" {
+				continue
 			}
-
-			if err := p.store.UpsertEvent(ctx, localEvent); err == nil {
-				eventJSON, _ := json.Marshal(localEvent)
-				mutation := &models.MutationQueueItem{
-					ID:             fmt.Sprintf("mut-%d", time.Now().UnixNano()),
-					Operation:      "create",
-					Provider:       "google",
-					CalendarID:     cand.SuggestedCalendarID,
-					LocalEventID:   eventID,
-					Payload:        string(eventJSON),
-					IdempotencyKey: fmt.Sprintf("idemp-mail-%s", cand.ID),
-					AttemptCount:   0,
-					NextAttemptAt:  now,
-					State:          models.QueuePending,
-					CreatedAt:      now,
-					UpdatedAt:      now,
-				}
-				_ = p.store.EnqueueMutation(ctx, mutation)
-			}
+			items = append(items, models.EventCandidate{
+				Title: ev.Summary, Description: ev.Description, Location: ev.Location,
+				StartAt: ev.StartAt, EndAt: ev.EndAt, Timezone: ev.Timezone, AllDay: ev.AllDay,
+				Confidence: 0.98, ParserMethod: "ics",
+			})
 		}
+	}
+	return items, true
+}
 
-		// Record processed message
-		candID := cand.ID
-		_ = p.store.RecordProcessedMessage(ctx, &models.ProcessedMessage{
-			ID:                fmt.Sprintf("msg-%d", time.Now().UnixNano()),
-			Provider:          raw.Provider,
-			ProviderMessageID: raw.ProviderMessageID,
-			MailSourceID:      mailSourceID,
-			ReceivedAt:        raw.ReceivedAt,
-			ContentHash:       contentHash,
-			ProcessingState:   "processed",
-			ParserVersion:     "1.0",
-			CandidateID:       &candID,
-			EventID:           createdEventID,
-		})
+func textCandidate(ev *parser.ParsedEvent, method string) models.EventCandidate {
+	c := models.EventCandidate{
+		Title: ev.Title, Location: ev.Location, StartAt: ev.StartAt, EndAt: ev.EndAt,
+		Timezone: ev.Timezone, AllDay: ev.AllDay, Confidence: ev.Confidence, ParserMethod: method,
+	}
+	if method == "deterministic_nl" {
+		c.Description = ev.Description
+		c.AmbiguityReason = strings.Join(ev.AmbiguityReasons, "; ")
+	}
+	return c
+}
+
+func (p *Pipeline) extractCandidates(ctx context.Context, parsed *mime.ParsedMessage, received time.Time) []models.EventCandidate {
+	items, valid := calendarCandidates(parsed.ICSContents)
+	if !valid || len(items) > 0 || parsed.TextBody == "" {
+		return items
+	}
+	ev, err := p.nlParser.Parse(parsed.TextBody, parsed.Subject, received)
+	if err == nil && ev != nil && ev.Confidence >= 0.40 {
+		return []models.EventCandidate{textCandidate(ev, "deterministic_nl")}
+	}
+	if p.aiParser != nil {
+		ev, err = p.aiParser.Parse(ctx, parsed.TextBody, p.defaultTZ)
+		if err == nil && ev != nil && ev.Confidence >= 0.60 {
+			return []models.EventCandidate{textCandidate(ev, "lan_llm")}
+		}
+	}
+	return nil
+}
+
+func (p *Pipeline) trustedSender(ctx context.Context, sender, providerSender string) bool {
+	// Validate a single mailbox without broadening the existing allowlist match.
+	address, err := netmail.ParseAddress(sender)
+	if err != nil || (providerSender != "" && !strings.EqualFold(address.Address, providerSender)) {
+		return false
+	}
+	trusted, err := p.policyEngine.IsSenderTrusted(ctx, sender)
+	return err == nil && trusted
+}
+
+func (p *Pipeline) evaluate(ctx context.Context, c *models.EventCandidate, trusted bool) {
+	result, err := p.dedupeEngine.CheckEventDuplicate(ctx, c.SuggestedCalendarID, "", c.Title, c.StartAt)
+	duplicate := result != nil && result.IsDuplicate
+	if err != nil || result == nil {
+		c.AmbiguityReason = "duplicate check unavailable"
+	}
+	if strings.TrimSpace(c.Title) == "" || !c.EndAt.After(c.StartAt) {
+		c.AmbiguityReason = "invalid event details"
+	}
+	state, reason := p.policyEngine.Evaluate(c, trusted, duplicate)
+	c.State = state
+	if duplicate {
+		c.AmbiguityReason = result.Reason
+	} else if state == models.CandidatePending && reason != "" {
+		if c.AmbiguityReason != "" {
+			c.AmbiguityReason += "; "
+		}
+		c.AmbiguityReason += reason
+	}
+}
+
+func (p *Pipeline) record(ctx context.Context, msg models.ProcessedMessage, state string) {
+	msg.ID = fmt.Sprintf("msg-%d", time.Now().UnixNano())
+	msg.ProcessingState = state
+	if state != "error" {
+		msg.ParserVersion = "1.0"
+	}
+	if err := p.store.RecordProcessedMessage(ctx, &msg); err != nil {
+		slog.Warn("Failed to record message outcome")
+	}
+}
+
+func (p *Pipeline) persist(ctx context.Context, msg models.ProcessedMessage, cand *models.EventCandidate) {
+	if err := p.store.CreateEventCandidate(ctx, cand); err != nil {
+		slog.Warn("Failed to persist event candidate", "cand_id", cand.ID)
+		return
+	}
+	msg.CandidateID = &cand.ID
+	if cand.State == models.CandidateAutoApproved && cand.SuggestedCalendarID != "" {
+		msg.EventID = p.publish(ctx, cand)
+	}
+	p.record(ctx, msg, "processed")
+}
+
+func localEventFor(cand *models.EventCandidate, now time.Time) *models.Event {
+	eventID := fmt.Sprintf("evt-local-%d", now.UnixNano())
+	return &models.Event{
+		ID:             eventID,
+		Provider:       "google",
+		CalendarID:     cand.SuggestedCalendarID,
+		Title:          cand.Title,
+		Description:    cand.Description,
+		Location:       cand.Location,
+		StartAt:        cand.StartAt,
+		EndAt:          cand.EndAt,
+		Timezone:       cand.Timezone,
+		AllDay:         cand.AllDay,
+		Status:         "confirmed",
+		Source:         "email_candidate",
+		LocalCreatedAt: now,
+		LocalUpdatedAt: now,
+	}
+}
+
+func (p *Pipeline) publish(ctx context.Context, cand *models.EventCandidate) *string {
+	now := time.Now()
+	localEvent := localEventFor(cand, now)
+	if err := p.store.UpsertEvent(ctx, localEvent); err != nil {
+		return nil
+	}
+	eventID := localEvent.ID
+	eventJSON, err := json.Marshal(localEvent)
+	if err != nil {
+		return &eventID
+	}
+	mutation := &models.MutationQueueItem{
+		ID:             fmt.Sprintf("mut-%d", time.Now().UnixNano()),
+		Operation:      "create",
+		Provider:       "google",
+		CalendarID:     cand.SuggestedCalendarID,
+		LocalEventID:   eventID,
+		Payload:        string(eventJSON),
+		IdempotencyKey: fmt.Sprintf("idemp-mail-%s", cand.ID),
+		AttemptCount:   0,
+		NextAttemptAt:  now,
+		State:          models.QueuePending,
+		CreatedAt:      now,
+		UpdatedAt:      now,
 	}
 
-	return nil
+	if err := p.store.EnqueueMutation(ctx, mutation); err != nil {
+		slog.Warn("Failed to enqueue approved event")
+	}
+	return &eventID
 }

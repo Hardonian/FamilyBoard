@@ -15,7 +15,6 @@ test('kiosk core navigation, search, and accessible interaction', async ({ page 
   await expect(page.locator('#week-view-container')).toBeVisible();
 
   const results = await new AxeBuilder({ page })
-    .disableRules(['color-contrast'])
     .analyze();
   expect(results.violations).toEqual([]);
 });
@@ -36,3 +35,29 @@ test('mobile kiosk exposes thumb navigation and explicit connectivity', async ({
   await expect(page.getByRole('navigation', { name: 'Mobile Navigation' })).toBeVisible();
   await expect(page.locator('#status-badge')).toBeVisible();
 });
+
+for (const theme of ['light', 'dark']) {
+  test('home board in ' + theme + ' mode', async ({ page }, testInfo) => {
+    const phone = testInfo.project.name === 'mobile-chromium';
+    await page.setViewportSize(phone ? { width: 390, height: 844 } : { width: 1024, height: 768 });
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.name));
+    await page.goto('/?view=hybrid');
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    await expect(page.locator('.day-target')).toHaveCount(42);
+    await expect(page.locator('#rail-today-badge')).not.toHaveText('…');
+    const axe = new AxeBuilder({ page });
+    expect((await axe.analyze()).violations).toEqual([]);
+    const smallTargets = await page.locator('header button, header a, main button, main input, main [role="button"], nav button, #btn-mobile-fab-add')
+      .evaluateAll(nodes => nodes.filter(node => node.offsetWidth && (node.offsetWidth < 44 || node.offsetHeight < 44))
+        .map(node => node.id || node.className));
+    expect(smallTargets).toEqual([]);
+    await page.locator(phone ? '#day-preview' : '#btn-view-today').click();
+    await expect(page.locator('.home-actions')).toBeVisible();
+    await expect(page.locator('#today-hero-sub')).not.toHaveText('Checking the calendar…');
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    await page.getByRole('button', { name: '+ Chore', exact: true }).click();
+    await expect(page.locator('#event-title')).toHaveValue('Chore: ');
+    expect(errors).toEqual([]);
+  });
+}

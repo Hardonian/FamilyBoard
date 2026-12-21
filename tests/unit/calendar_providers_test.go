@@ -305,7 +305,7 @@ func TestAdmin_AppleConnectEndpoint(t *testing.T) {
 
 	cfg := config.DefaultConfig()
 	cfg.Database.Path = database.Path()
-	cfg.Auth.AdminPasswordHash, _ = auth.HashPassword("correct-horse-battery")
+	cfg.Auth.AdminPasswordHash, _ = auth.HashPassword(testAdminPassword)
 	queueEngine := queue.NewEngine(store, nil, 3, time.Second)
 	syncEngine := sync.NewEngine(store, nil, time.Minute)
 
@@ -327,7 +327,7 @@ func TestAdmin_AppleConnectEndpoint(t *testing.T) {
 	csrfCookie, csrfToken := csrfForTest(t, server, "/login")
 	loginForm := url.Values{
 		"username":   {"admin"},
-		"password":   {"correct-horse-battery"},
+		"password":   {testAdminPassword},
 		"csrf_token": {csrfToken},
 	}
 	loginReq := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(loginForm.Encode()))

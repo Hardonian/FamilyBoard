@@ -519,7 +519,7 @@ func TestHardware_RemotePrivacyAndInputValidation(t *testing.T) {
 func loginAdminForTest(t *testing.T, srv *web.Server) (*http.Cookie, *http.Cookie, string) {
 	t.Helper()
 	csrfCookie, csrfToken := csrfForTest(t, srv, "/login")
-	form := "username=admin&password=correct-horse-battery&csrf_token=" + url.QueryEscape(csrfToken)
+	form := url.Values{"username": {"admin"}, "password": {testAdminPassword}, "csrf_token": {csrfToken}}.Encode()
 	req := httptest.NewRequest(http.MethodPost, "/login", bytes.NewBufferString(form))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.AddCookie(csrfCookie)

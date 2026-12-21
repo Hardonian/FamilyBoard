@@ -3,6 +3,7 @@ package unit_test
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -22,6 +23,8 @@ import (
 	"github.com/Hardonian/FamilyBoard/internal/sync"
 	"github.com/Hardonian/FamilyBoard/internal/web"
 )
+
+var testAdminPassword = rand.Text()
 
 func setupTestServer(t *testing.T) (*web.Server, *db.Store, func()) {
 	t.Helper()
@@ -49,7 +52,7 @@ func setupTestServer(t *testing.T) (*web.Server, *db.Store, func()) {
 
 	cfg := config.DefaultConfig()
 	cfg.Database.Path = filepath.Join(tmpDir, "test.db")
-	cfg.Auth.AdminPasswordHash, _ = auth.HashPassword("correct-horse-battery")
+	cfg.Auth.AdminPasswordHash, _ = auth.HashPassword(testAdminPassword)
 	if err := cfg.Save(filepath.Join(tmpDir, "config.toml")); err != nil {
 		database.Close()
 		os.RemoveAll(tmpDir)
@@ -95,7 +98,7 @@ func TestWeb_CSRFRedirectAndSecurityHeaders(t *testing.T) {
 	srv, _, cleanup := setupTestServer(t)
 	defer cleanup()
 
-	missingTokenForm := url.Values{"username": {"admin"}, "password": {"correct-horse-battery"}}
+	missingTokenForm := url.Values{"username": {"admin"}, "password": {testAdminPassword}}
 	req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(missingTokenForm.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	w := httptest.NewRecorder()
@@ -107,7 +110,7 @@ func TestWeb_CSRFRedirectAndSecurityHeaders(t *testing.T) {
 	csrfCookie, csrfToken := csrfForTest(t, srv, "/login?next=//evil.example/steal")
 	loginForm := url.Values{
 		"username":   {"admin"},
-		"password":   {"correct-horse-battery"},
+		"password":   {testAdminPassword},
 		"csrf_token": {csrfToken},
 		"next":       {"//evil.example/steal"},
 	}
@@ -494,7 +497,7 @@ func TestWeb_AdminLoginAndSessionAuth(t *testing.T) {
 	// 3. Successful login with correct password
 	form = url.Values{
 		"username":   {"admin"},
-		"password":   {"correct-horse-battery"},
+		"password":   {testAdminPassword},
 		"csrf_token": {csrfToken},
 	}
 	req = httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(form.Encode()))
@@ -596,7 +599,7 @@ func TestWeb_AdminCalendarAndPersonActions(t *testing.T) {
 	csrfCookie, csrfToken := csrfForTest(t, srv, "/login")
 	loginForm := url.Values{
 		"username":   {"admin"},
-		"password":   {"correct-horse-battery"},
+		"password":   {testAdminPassword},
 		"csrf_token": {csrfToken},
 	}
 	loginReq := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(loginForm.Encode()))
@@ -1062,7 +1065,7 @@ func TestWeb_ConflictResolutionKeepBoth(t *testing.T) {
 	csrfCookie, csrfToken := csrfForTest(t, srv, "/login")
 	loginForm := url.Values{
 		"username":   {"admin"},
-		"password":   {"correct-horse-battery"},
+		"password":   {testAdminPassword},
 		"csrf_token": {csrfToken},
 	}
 	loginReq := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(loginForm.Encode()))

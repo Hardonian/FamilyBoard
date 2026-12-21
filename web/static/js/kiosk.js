@@ -18,6 +18,8 @@
   let previouslyFocusedElement = null;
   let timeFormat = '12h';
   let birthdayHighlight = true;
+  let eventsUnavailable = false;
+  let previewEvents = [];
   let eventSearchQuery = '';
   let renderCacheOnly = false;
 
@@ -70,6 +72,17 @@
   // --- Initialization ---
   function init() {
     applyKioskPreferences();
+    document.getElementById('day-preview')?.addEventListener('click', () => {
+      currentDate = new Date();
+      currentView = 'today';
+      renderView();
+    });
+    document.querySelectorAll('[data-home]').forEach(button => {
+      button.addEventListener('click', () => {
+        openQuickAddModal(currentDate);
+        document.getElementById('event-title').value = button.dataset.home + ': ';
+      });
+    });
     updateClock();
     // Throttled clock update: updates every 15s instead of 1s, reducing idle CPU timer wakeups by 93%
     setInterval(updateClock, 15000);
@@ -124,6 +137,7 @@
 
   // --- Clock & Date ---
   function updateClock() {
+    markUpcoming();
     const now = new Date();
     if (elClockTime) {
       elClockTime.textContent = formatTimeShort(now);
@@ -763,11 +777,13 @@
         }).concat(events).sort((a, b) => new Date(a.start_at) - new Date(b.start_at));
         if (cachedEvents.length > 5000) cachedEvents = cachedEvents.slice(-5000);
         safeStorageSet('fb_cached_events', JSON.stringify(cachedEvents));
+        eventsUnavailable = false;
         updateStatus('', 'Up to date');
         return filterVisibleEvents(events);
       }
       throw new Error(`Event request failed (${resp.status})`);
     } catch (e) {
+      eventsUnavailable = true;
       console.warn('Fetch failed, using local offline storage cache:', e);
       const offline = safeStorageGet('fb_cached_events');
       if (offline) {
@@ -834,6 +850,7 @@
         await renderTodayFull();
       }
     } finally {
+      markUpcoming();
       renderCacheOnly = priorCacheOnly;
     }
   }
@@ -864,7 +881,7 @@
   // --- 1. Render Month Grid ---
   async function renderMonthGrid() {
     if (!elDaysGrid) return;
-    elDaysGrid.innerHTML = '';
+    if (!elDaysGrid.childElementCount) elDaysGrid.append(calendarNotice('Loading calendar…', ''));
 
     const year = currentDate.getFullYear();
     const month = currentDate.getMonth();
@@ -898,9 +915,11 @@
     for (let i = 0; i < 42; i++) {
       const cell = document.createElement('div');
       cell.className = 'day-cell';
-      cell.setAttribute('role', 'button');
-      cell.tabIndex = 0;
-      cell.setAttribute('aria-label', iterDate.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' }));
+      const dayButton = document.createElement('button');
+      dayButton.type = 'button';
+      dayButton.className = 'day-target';
+      cell.appendChild(dayButton);
+      dayButton.setAttribute('aria-label', iterDate.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' }));
 
       const isOtherMonth = iterDate.getMonth() !== month;
       if (isOtherMonth) cell.classList.add('other-month');
@@ -933,6 +952,14 @@
       const cellDateStr = iterDate.toDateString();
       const dayEvents = eventsByDate.get(cellDateStr) || [];
 
+      if (dayEvents.length) {
+        dayButton.setAttribute('aria-label', dayButton.getAttribute('aria-label') + ', ' + planCount(dayEvents));
+        const count = document.createElement('span');
+        count.className = 'day-count';
+        count.textContent = dayEvents.length;
+        count.setAttribute('aria-hidden', 'true');
+        cell.appendChild(count);
+      }
       // Show top 3 events
       const maxShow = 3;
       dayEvents.slice(0, maxShow).forEach(ev => {
@@ -967,19 +994,13 @@
           openDayDrawer(cellDateCopy, dayEvents);
         }
       };
-      cell.addEventListener('click', onDayClick);
-      cell.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault();
-          onDayClick();
-        }
-      });
+      dayButton.addEventListener('click', onDayClick);
 
       fragment.appendChild(cell);
       iterDate.setDate(iterDate.getDate() + 1);
     }
 
-    elDaysGrid.appendChild(fragment);
+    elDaysGrid.replaceChildren(fragment);
   }
 
   // --- 2. Render Week Grid ---
@@ -1250,6 +1271,7 @@
     const events = await fetchEvents(start, end);
     const todayEvents = events.filter(ev => ev.status !== 'cancelled');
 
+    document.getElementById('today-hero-sub').textContent = planCount(todayEvents);
     if (todayEvents.length === 0) {
       elTodayFullCardsGrid.appendChild(createEmptyState('✨', 'Nothing planned for today', 'Add an event whenever the family makes plans.'));
       return;
@@ -1265,7 +1287,7 @@
       const start = new Date(ev.start_at);
       const timeBadgeText = ev.all_day ? 'ALL DAY' : formatTimeShort(start);
 
-      const isBirthday = (ev.title || '').toLowerCase().includes('birthday');
+      const isBirthday = isBirthdayEvent(ev);
       const icon = isBirthday ? '🎂 ' : '';
       const timeBadge = document.createElement('div');
       timeBadge.className = 'today-card-time-badge';
@@ -1287,6 +1309,7 @@
       }
       content.append(title, details);
       card.append(timeBadge, content);
+      labelPlan(content, ev);
       elTodayFullCardsGrid.appendChild(card);
     });
   }
@@ -1294,7 +1317,7 @@
   // --- 4. Render Today Side Rail ---
   async function renderTodayRail() {
     if (!elRailEventsList) return;
-    elRailEventsList.innerHTML = '';
+    if (!elRailEventsList.childElementCount) elRailEventsList.textContent = 'Checking today’s plans…';
 
     const start = new Date();
     start.setHours(0, 0, 0, 0);
@@ -1304,7 +1327,7 @@
 
     const events = await fetchEvents(start, end);
     const todayDateStr = new Date().toDateString();
-    const tomorrowDateStr = new Date(Date.now() + 86400000).toDateString();
+    const tomorrowDateStr = end.toDateString();
 
     const todayEvents = events.filter(ev => new Date(ev.start_at).toDateString() === todayDateStr && ev.status !== 'cancelled');
     const tomorrowEvents = events.filter(ev => new Date(ev.start_at).toDateString() === tomorrowDateStr && ev.status !== 'cancelled');
@@ -1334,7 +1357,42 @@
       });
     }
 
-    elRailEventsList.appendChild(fragment);
+    previewEvents = todayEvents;
+    document.getElementById('rail-today-badge').textContent = planCount(todayEvents);
+    elRailEventsList.replaceChildren(fragment);
+  }
+
+  function planCount(events) {
+    if (eventsUnavailable) return events.length ? 'Cached plans' : 'Offline';
+    return events.length + (events.length === 1 ? ' plan' : ' plans');
+  }
+
+  function labelPlan(card, event) {
+    const title = event.title || '';
+    const category = /^(meal|note|chore):\s*/i.exec(title);
+    const urgent = /^(urgent\b|!\s)/i.test(title);
+    const tag = document.createElement('span');
+    tag.className = 'plan-label';
+    tag.textContent = urgent ? 'Urgent' : category ? category[1] : '';
+    if (urgent) card.classList.add('urgent-plan');
+    if (!event.all_day) card.dataset.starts = new Date(event.start_at).getTime();
+    card.prepend(tag);
+  }
+
+  function markUpcoming() {
+    const preview = document.getElementById('day-preview');
+    if (preview && currentView === 'hybrid') {
+      const next = previewEvents.find(event => !event.all_day && new Date(event.start_at) > Date.now());
+      preview.textContent = next && !eventsUnavailable
+        ? 'Up next  ·  ' + formatTimeShort(new Date(next.start_at)) + '  ·  ' + next.title
+        : 'Today  ·  ' + planCount(previewEvents);
+    }
+    for (const list of [elRailEventsList, elTodayFullCardsGrid]) {
+      if (!list) continue;
+      const cards = Array.from(list.querySelectorAll('[data-starts]'));
+      const next = cards.find(card => Number(card.dataset.starts) > Date.now());
+      for (const card of cards) card.classList.toggle('next-plan', card === next);
+    }
   }
 
   function createRailEventCard(ev) {
@@ -1345,7 +1403,7 @@
     const start = new Date(ev.start_at);
     const timeText = ev.all_day ? 'All Day' : `${formatTimeShort(start)} – ${formatTimeShort(new Date(ev.end_at))}`;
 
-    const isBirthday = (ev.title || '').toLowerCase().includes('birthday');
+    const isBirthday = isBirthdayEvent(ev);
     const icon = isBirthday ? '🎂 ' : '';
     const timeRow = document.createElement('div');
     timeRow.className = 'rail-event-time-row';
@@ -1353,6 +1411,7 @@
     const title = document.createElement('div');
     title.className = 'rail-event-title';
     title.textContent = `${icon}${ev.title || 'Untitled event'}`;
+    labelPlan(card, ev);
     card.append(timeRow, title);
     if (ev.location) {
       const location = document.createElement('div');
@@ -1480,7 +1539,7 @@
 
     if (deleteBox) deleteBox.style.display = 'none';
 
-    const isBirthday = (ev.title || '').toLowerCase().includes('birthday');
+    const isBirthday = isBirthdayEvent(ev);
     if (titleEl) titleEl.textContent = (isBirthday ? '🎂 ' : '') + ev.title;
 
     const start = new Date(ev.start_at);
@@ -2747,13 +2806,17 @@
     return cal ? (cal.display_color || 'var(--accent-primary)') : 'var(--accent-primary)';
   }
 
+  function isBirthdayEvent(ev) {
+    return birthdayHighlight && (ev.title || '').toLowerCase().includes('birthday');
+  }
+
   function getEventColorClass(ev) {
     const title = (ev.title || '').toLowerCase();
     const cal = displayCalendars.find(c => c.id === ev.calendar_id);
     const calName = (cal ? cal.name : '').toLowerCase();
     const prov = (ev.provider || (cal ? cal.provider : '')).toLowerCase();
     if (calName.includes('home')) return 'pill-home';
-    if (title.includes('birthday')) return 'pill-birthday';
+    if (isBirthdayEvent(ev)) return 'pill-birthday';
     if (prov === 'apple') return 'pill-apple';
     if (prov === 'microsoft') return 'pill-microsoft';
     if (ev.calendar_id === 'cal-member-1' || title.includes('member-1') || title.includes('alex')) return 'pill-member-1';
@@ -2768,7 +2831,7 @@
     const calName = (cal ? cal.name : '').toLowerCase();
     const prov = (ev.provider || (cal ? cal.provider : '')).toLowerCase();
     if (calName.includes('home')) return 'card-home';
-    if (title.includes('birthday')) return 'card-birthday';
+    if (isBirthdayEvent(ev)) return 'card-birthday';
     if (prov === 'apple') return 'card-apple';
     if (prov === 'microsoft') return 'card-microsoft';
     if (ev.calendar_id === 'cal-member-1' || title.includes('member-1') || title.includes('alex')) return 'card-member-1';
@@ -2792,6 +2855,14 @@
   }
 
   function createEmptyState(iconText, titleText, detailText) {
+    if (eventsUnavailable) {
+      return calendarNotice('Calendar unavailable', 'Reconnect to check for plans.');
+    }
+    if (eventSearchQuery) return calendarNotice('No matching events', 'Try another search or clear the filter.');
+    return calendarNotice(titleText, detailText, iconText);
+  }
+
+  function calendarNotice(titleText, detailText, iconText = '○') {
     const empty = document.createElement('div');
     empty.className = 'rail-empty-state';
     const icon = document.createElement('div');

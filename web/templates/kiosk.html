@@ -58,7 +58,7 @@
       <div class="nav-title-group">
         <h2 id="nav-title" class="nav-title">Loading Calendar...</h2>
         <label for="calendar-search" class="sr-only">Search visible events</label>
-        <input id="calendar-search" class="calendar-search" type="search" placeholder="Search events" autocomplete="off" spellcheck="false">
+        <input id="calendar-search" class="calendar-search" type="search" placeholder="Search" autocomplete="off" spellcheck="false">
       </div>
       <div class="nav-arrows">
         <label for="calendar-jump-date" class="sr-only">Jump to specific date</label>
@@ -71,6 +71,7 @@
 
     <!-- Month View Container -->
     <div id="month-view-container" class="month-view-container">
+      <button type="button" class="day-preview" id="day-preview">Checking today’s plans…</button>
       <div class="weekday-header">
         <div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div>
       </div>
@@ -88,8 +89,8 @@
     <div id="schedule-view-container" class="schedule-view-container">
       <div class="schedule-hero-banner">
         <div>
-          <h2 class="schedule-banner-title">Family Agenda &amp; Schedule</h2>
-          <p class="schedule-banner-sub">Upcoming activities, lessons, and appointments in chronological view</p>
+          <h2 class="schedule-banner-title">Coming up</h2>
+          <p class="schedule-banner-sub">The next two weeks</p>
         </div>
         <button id="btn-schedule-hero-add" class="btn btn-primary">+ Add Event</button>
       </div>
@@ -101,9 +102,14 @@
       <div class="today-hero-banner">
         <div>
           <h1 id="today-hero-date" class="today-hero-date">Today's Schedule</h1>
-          <p id="today-hero-sub" class="today-hero-sub">Here is what the family has planned for today</p>
+          <p id="today-hero-sub" class="today-hero-sub">Checking the calendar…</p>
         </div>
         <button id="btn-today-hero-add" class="btn btn-primary">+ Add Event</button>
+      </div>
+      <div class="home-actions" role="group" aria-label="Add to this day">
+        <button type="button" data-home="Meal">+ Meal</button>
+        <button type="button" data-home="Note">+ Note</button>
+        <button type="button" data-home="Chore">+ Chore</button>
       </div>
       <div id="today-full-cards-grid" class="today-cards-grid"></div>
     </div>
@@ -113,8 +119,8 @@
   <aside id="today-side-rail" class="today-side-rail">
     <div class="rail-header">
       <div class="rail-title">
-        <span>Today's Family Schedule</span>
-        <span class="rail-badge-today" id="rail-today-badge">TODAY</span>
+        <span>Today</span>
+        <span class="rail-badge-today" id="rail-today-badge">…</span>
       </div>
     </div>
 
@@ -124,7 +130,7 @@
 
     <!-- Quick Templates Bar -->
     <div class="rail-quick-templates">
-      <div class="rail-templates-title">⚡ Quick Add Templates</div>
+      <div class="rail-templates-title">Quick add</div>
       <div class="templates-scroll-row" id="templates-scroll-row">
         <!-- Injected via kiosk.js -->
       </div>
@@ -612,7 +618,7 @@
 <!-- Toast Container for "Added ✓" and "Undo" -->
 <div id="toast-container" class="toast-container" role="status" aria-live="polite" aria-atomic="true">
   <div id="toast-bubble" class="toast-bubble">
-    <span id="toast-message">Added ✓</span>
+    <span id="toast-message"></span>
     <button type="button" id="toast-undo-btn" class="toast-undo-btn">Undo</button>
   </div>
 </div>
