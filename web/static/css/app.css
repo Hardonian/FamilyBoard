@@ -5196,7 +5196,7 @@ body:has(.kiosk-main-layout) {
   border-radius: var(--radius-full);
   background: var(--bg-amber-soft);
   color: var(--text-amber);
-  border: 1px solid color-mix(in srgb, var(--color-warning) 35%, transparent);
+  border: 1px solid rgba(245, 158, 11, 0.35);
   font-size: 0.74rem;
   font-weight: 750;
   letter-spacing: 0.04em;
@@ -5254,13 +5254,13 @@ body:has(.kiosk-main-layout) {
 .kiosk-header .btn-icon-pill[aria-pressed="true"] {
   background: var(--accent-soft);
   color: var(--accent-ink);
-  border-color: color-mix(in srgb, var(--accent-primary) 40%, transparent);
+  border-color: rgba(79, 70, 229, 0.4);
 }
 
 .kiosk-header .btn-demo-toggle[aria-pressed="true"] {
   background: var(--bg-amber-soft);
   color: var(--text-amber);
-  border-color: color-mix(in srgb, var(--color-warning) 45%, transparent);
+  border-color: rgba(245, 158, 11, 0.45);
 }
 
 .kiosk-svg-icon {
@@ -5339,7 +5339,6 @@ body:has(.kiosk-main-layout) .btn-primary:hover {
   border-bottom: 1px solid var(--border-color);
   flex-shrink: 0;
   overflow-x: auto;
-  scrollbar-width: none;
 }
 
 .member-filter-bar::-webkit-scrollbar {
@@ -5471,7 +5470,6 @@ body.wall-mode .header-date {
   font-weight: 750;
   letter-spacing: -0.025em;
   line-height: 1.15;
-  text-wrap: balance;
   color: var(--text-primary);
 }
 
@@ -5702,7 +5700,7 @@ body.wall-mode .header-date {
 
 .home-actions button:hover {
   background: var(--accent-soft);
-  border-color: color-mix(in srgb, var(--accent-primary) 35%, transparent);
+  border-color: rgba(79, 70, 229, 0.35);
 }
 
 /* Bento Grid Architecture */

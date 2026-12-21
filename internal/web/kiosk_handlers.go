@@ -700,6 +700,199 @@ func (s *Server) handleAPIParseNatural(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(resp)
 }
 
+func (s *Server) handleAPIGetCandidates(w http.ResponseWriter, r *http.Request) {
+	candidates, err := s.store.ListCandidates(r.Context(), models.CandidatePending, 50, 0)
+	if err != nil {
+		slog.Error("Failed to list pending kiosk candidates", "err", err)
+		writeHardwareError(w, http.StatusInternalServerError, "failed to load pending candidates")
+		return
+	}
+	if candidates == nil {
+		candidates = []models.EventCandidate{}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+	_ = json.NewEncoder(w).Encode(candidates)
+}
+
+func (s *Server) handleAPIApproveCandidate(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		writeHardwareError(w, http.StatusBadRequest, "missing candidate id")
+		return
+	}
+
+	cand, err := s.store.GetCandidate(r.Context(), id)
+	if err != nil {
+		slog.Error("Failed to load candidate for approval", "candidate_id", id, "err", err)
+		writeHardwareError(w, http.StatusInternalServerError, "failed to load candidate")
+		return
+	}
+	if cand == nil {
+		writeHardwareError(w, http.StatusNotFound, "candidate not found")
+		return
+	}
+	if cand.State != models.CandidatePending {
+		writeHardwareError(w, http.StatusConflict, "candidate has already been reviewed")
+		return
+	}
+
+	var req struct {
+		As         string `json:"as"`
+		CalendarID string `json:"calendar_id"`
+	}
+	if r.Body != nil && r.ContentLength != 0 {
+		if !decodeRequestJSON(w, r, &req) {
+			return
+		}
+	}
+
+	kind := strings.ToLower(strings.TrimSpace(req.As))
+	if kind == "" {
+		kind = "event"
+	}
+	if kind != "event" && kind != "task" {
+		writeHardwareError(w, http.StatusBadRequest, "as must be 'event' or 'task'")
+		return
+	}
+
+	calendarID := strings.TrimSpace(req.CalendarID)
+	if calendarID == "" {
+		calendarID = strings.TrimSpace(cand.SuggestedCalendarID)
+	}
+	if calendarID == "" {
+		if defaultCal, _ := s.store.GetDefaultWriteCalendar(r.Context()); defaultCal != nil {
+			calendarID = defaultCal.ID
+		}
+	}
+	if calendarID == "" {
+		writeHardwareError(w, http.StatusBadRequest, "no writable calendar configured")
+		return
+	}
+
+	cal, err := s.isCalendarWritable(r.Context(), calendarID)
+	if err != nil {
+		writeHardwareError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	title := strings.TrimSpace(cand.Title)
+	if kind == "task" && !strings.HasPrefix(strings.ToLower(title), "chore:") {
+		title = "Chore: " + title
+	}
+	startAt := cand.StartAt
+	endAt := cand.EndAt
+	if !endAt.After(startAt) {
+		if cand.AllDay {
+			endAt = startAt.Add(24 * time.Hour)
+		} else {
+			endAt = startAt.Add(time.Hour)
+		}
+	}
+
+	now := time.Now()
+	ev := models.Event{
+		ID:             models.NewID("evt-cand"),
+		Provider:       cal.Provider,
+		CalendarID:     cal.ID,
+		Title:          title,
+		Description:    cand.Description,
+		Location:       cand.Location,
+		StartAt:        startAt,
+		EndAt:          endAt,
+		Timezone:       cand.Timezone,
+		AllDay:         cand.AllDay,
+		Status:         "confirmed",
+		Source:         "email_candidate",
+		LocalCreatedAt: now,
+		LocalUpdatedAt: now,
+	}
+	if err := validateEventInput(&ev); err != nil {
+		writeHardwareError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	var mutation *models.MutationQueueItem
+	if cal.Provider != "local" && cal.OAuthAccountID != "" {
+		payload, _ := json.Marshal(ev)
+		mutation = &models.MutationQueueItem{
+			ID:             models.NewID("mut"),
+			Operation:      "create",
+			Provider:       cal.Provider,
+			CalendarID:     cal.ID,
+			LocalEventID:   ev.ID,
+			Payload:        string(payload),
+			IdempotencyKey: fmt.Sprintf("idemp-cand-%s", cand.ID),
+			AttemptCount:   0,
+			NextAttemptAt:  now,
+			State:          models.QueuePending,
+			CreatedAt:      now,
+			UpdatedAt:      now,
+		}
+	}
+
+	if err := s.store.UpsertEventAndEnqueueMutation(r.Context(), &ev, mutation); err != nil {
+		slog.Error("Failed to approve kiosk candidate", "candidate_id", cand.ID, "err", err)
+		writeHardwareError(w, http.StatusInternalServerError, "failed to create event from candidate")
+		return
+	}
+	if err := s.store.UpdateCandidateState(r.Context(), cand.ID, models.CandidateApproved, "kiosk"); err != nil {
+		slog.Error("Failed to mark candidate approved", "candidate_id", cand.ID, "err", err)
+		writeHardwareError(w, http.StatusInternalServerError, "failed to update candidate state")
+		return
+	}
+	s.recordAudit(r, "candidate_approve", "event_candidate", cand.ID, "Approved from kiosk as "+kind+" on calendar "+cal.ID)
+
+	go func() {
+		if mutation != nil && s.queueEngine != nil {
+			_ = s.queueEngine.ProcessBatch(context.Background(), 5)
+		}
+		s.BroadcastEventChange("create", ev.ID, ev.CalendarID)
+	}()
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status":       "approved",
+		"candidate_id": cand.ID,
+		"as":           kind,
+		"event":        ev,
+	})
+}
+
+func (s *Server) handleAPIDismissCandidate(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		writeHardwareError(w, http.StatusBadRequest, "missing candidate id")
+		return
+	}
+
+	cand, err := s.store.GetCandidate(r.Context(), id)
+	if err != nil {
+		slog.Error("Failed to load candidate for dismissal", "candidate_id", id, "err", err)
+		writeHardwareError(w, http.StatusInternalServerError, "failed to load candidate")
+		return
+	}
+	if cand == nil {
+		writeHardwareError(w, http.StatusNotFound, "candidate not found")
+		return
+	}
+
+	if err := s.store.UpdateCandidateState(r.Context(), cand.ID, models.CandidateRejected, "kiosk"); err != nil {
+		slog.Error("Failed to dismiss kiosk candidate", "candidate_id", cand.ID, "err", err)
+		writeHardwareError(w, http.StatusInternalServerError, "failed to dismiss candidate")
+		return
+	}
+	s.recordAudit(r, "candidate_dismiss", "event_candidate", cand.ID, "Dismissed from kiosk")
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status":       "dismissed",
+		"candidate_id": cand.ID,
+	})
+}
+
 func validateEventInput(event *models.Event) error {
 	event.Title = strings.TrimSpace(event.Title)
 	event.CalendarID = strings.TrimSpace(event.CalendarID)
