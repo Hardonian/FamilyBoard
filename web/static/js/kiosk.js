@@ -22,10 +22,21 @@
   let previewEvents = [];
   let eventSearchQuery = '';
   let renderCacheOnly = false;
+  let selectedMemberID = 'all';
+  let demoMode = false;
+  let demoState = null;
+  let pendingCandidates = [];
+  let candidatesLoaded = false;
 
   // --- DOM Elements ---
   const elClockTime = document.getElementById('clock-time');
   const elClockDate = document.getElementById('clock-date');
+  const elHeaderGreeting = document.getElementById('header-greeting');
+  const elHouseholdStatusPill = document.getElementById('household-status-pill');
+  const elDemoDataBadge = document.getElementById('demo-data-badge');
+  const elMemberFilterPills = document.getElementById('member-filter-pills');
+  const elMemberFilterMeta = document.getElementById('member-filter-meta');
+  const elRailBentoWidgets = document.getElementById('rail-bento-widgets');
   const elNavTitle = document.getElementById('nav-title');
   const elDaysGrid = document.getElementById('days-grid');
   const elWeekColumnsGrid = document.getElementById('week-columns-grid');
@@ -91,6 +102,7 @@
     setupSyncStatus();
     setupHardwareTelemetry();
     setupNavigation();
+    setupCalmHomeControls();
     setupEventSearch();
     setupTouchSwipeNavigation();
     setupQuickAddModal();
@@ -109,10 +121,14 @@
     const urlParams = new URLSearchParams(window.location.search);
     const viewParam = normalizeView(urlParams.get('view'));
     if (viewParam) currentView = viewParam;
+    if (urlParams.get('demo') === '1' || urlParams.get('demo') === 'true') {
+      setDemoMode(true, false);
+    }
     syncViewButtons();
 
     loadCalendarsAndTemplates().then(() => {
-      renderView();
+      renderMemberFilterStrip();
+      fetchCandidates().then(() => renderView());
     });
 
     document.addEventListener('keydown', handleGlobalKeydown);
@@ -145,7 +161,252 @@
     if (elClockDate) {
       elClockDate.textContent = now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
     }
+    if (elHeaderGreeting) {
+      const hour = now.getHours();
+      elHeaderGreeting.textContent = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+    }
     updateWeekNowIndicator();
+  }
+
+  // --- Calm Home OS: Theme, Wall Mode, Demo Preview & Member Filter ---
+  function setupCalmHomeControls() {
+    const btnTheme = document.getElementById('btn-toggle-theme');
+    const btnWall = document.getElementById('btn-toggle-wall-mode');
+    const btnDemo = document.getElementById('btn-demo-mode');
+    const btnAddChore = document.getElementById('btn-bento-add-chore');
+
+    const savedTheme = safeStorageGet('fb_theme_override');
+    if (savedTheme === 'light' || savedTheme === 'dark') {
+      document.documentElement.dataset.theme = savedTheme;
+    }
+    syncThemeButton();
+
+    if (btnTheme) {
+      btnTheme.addEventListener('click', () => {
+        triggerHaptic(10);
+        const current = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+        const next = current === 'light' ? 'dark' : 'light';
+        document.documentElement.dataset.theme = next;
+        safeStorageSet('fb_theme_override', next);
+        syncThemeButton();
+      });
+    }
+
+    const savedWall = safeStorageGet('fb_wall_mode') === 'true';
+    if (savedWall) {
+      document.body.classList.add('wall-mode');
+      if (btnWall) btnWall.setAttribute('aria-pressed', 'true');
+    }
+    if (btnWall) {
+      btnWall.addEventListener('click', () => {
+        triggerHaptic(10);
+        const active = document.body.classList.toggle('wall-mode');
+        btnWall.setAttribute('aria-pressed', String(active));
+        safeStorageSet('fb_wall_mode', String(active));
+      });
+    }
+
+    if (btnDemo) {
+      btnDemo.addEventListener('click', () => {
+        triggerHaptic(12);
+        setDemoMode(!demoMode, true);
+      });
+    }
+
+    if (btnAddChore) {
+      btnAddChore.addEventListener('click', () => {
+        triggerHaptic(12);
+        openQuickAddModal(currentDate);
+        const titleInput = document.getElementById('event-title');
+        if (titleInput) titleInput.value = 'Chore: ';
+      });
+    }
+  }
+
+  function syncThemeButton() {
+    const isLight = document.documentElement.dataset.theme === 'light';
+    const label = document.getElementById('theme-toggle-label');
+    const btn = document.getElementById('btn-toggle-theme');
+    if (label) label.textContent = isLight ? 'Dark' : 'Light';
+    if (btn) btn.setAttribute('aria-label', isLight ? 'Switch to dark theme' : 'Switch to light theme');
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) metaTheme.setAttribute('content', isLight ? '#F8F7F4' : '#0F1115');
+  }
+
+  function buildDemoHousehold() {
+    const base = new Date();
+    base.setHours(0, 0, 0, 0);
+    const makeTime = (dayOffset, hour, minute) => {
+      const d = new Date(base);
+      d.setDate(d.getDate() + dayOffset);
+      d.setHours(hour, minute, 0, 0);
+      return d.toISOString();
+    };
+
+    return {
+      calendars: [
+        { id: 'demo-home', name: 'Home', display_color: '#10b981', writable: true, default_write_target: true, provider: 'local' },
+        { id: 'demo-alex', name: 'Alex', display_color: '#0284c7', writable: true, provider: 'google' },
+        { id: 'demo-jordan', name: 'Jordan', display_color: '#db2777', writable: true, provider: 'apple' },
+        { id: 'demo-kids', name: 'Kids', display_color: '#d97706', writable: true, provider: 'local' }
+      ],
+      events: [
+        {
+          id: 'demo-evt-1', calendar_id: 'demo-kids', title: 'School Drop-off',
+          start_at: makeTime(0, 8, 30), end_at: makeTime(0, 9, 15), all_day: false,
+          location: 'Oakridge Elementary', status: 'confirmed'
+        },
+        {
+          id: 'demo-evt-2', calendar_id: 'demo-alex', title: 'Family Dentist Checkup',
+          start_at: makeTime(0, 12, 0), end_at: makeTime(0, 13, 0), all_day: false,
+          location: 'Harbour Dental Clinic', status: 'confirmed'
+        },
+        {
+          id: 'demo-evt-3', calendar_id: 'demo-kids', title: 'Soccer Practice',
+          start_at: makeTime(0, 16, 0), end_at: makeTime(0, 17, 15), all_day: false,
+          location: 'Westview Field 2', status: 'confirmed'
+        },
+        {
+          id: 'demo-evt-4', calendar_id: 'demo-jordan', title: 'Piano Lesson',
+          start_at: makeTime(0, 16, 30), end_at: makeTime(0, 17, 30), all_day: false,
+          location: 'Community Music Studio', status: 'confirmed'
+        },
+        {
+          id: 'demo-evt-5', calendar_id: 'demo-home', title: 'Meal: Sheet-Pan Lemon Herb Salmon',
+          start_at: makeTime(0, 18, 15), end_at: makeTime(0, 19, 15), all_day: false,
+          location: 'Kitchen', description: 'Roasted broccolini & wild rice · 30 min prep', status: 'confirmed'
+        },
+        {
+          id: 'demo-evt-6', calendar_id: 'demo-home', title: 'Note: Pick up fresh dill, lemons & sparkling water',
+          start_at: makeTime(0, 0, 0), end_at: makeTime(1, 0, 0), all_day: true,
+          status: 'confirmed'
+        },
+        {
+          id: 'demo-evt-7', calendar_id: 'demo-alex', title: 'Morning Swim Laps',
+          start_at: makeTime(1, 7, 30), end_at: makeTime(1, 8, 30), all_day: false,
+          location: 'Community Pool', status: 'confirmed'
+        },
+        {
+          id: 'demo-evt-8', calendar_id: 'demo-home', title: 'Family Movie Night',
+          start_at: makeTime(1, 19, 0), end_at: makeTime(1, 21, 0), all_day: false,
+          location: 'Living Room', status: 'confirmed'
+        }
+      ],
+      chores: [
+        { id: 'demo-chore-1', title: 'Empty dishwasher', owner: 'Alex', calendar_id: 'demo-alex', done: true },
+        { id: 'demo-chore-2', title: 'Pack soccer cleats & water bottles', owner: 'Kids', calendar_id: 'demo-kids', done: true },
+        { id: 'demo-chore-3', title: 'Set the dinner table', owner: 'Kids', calendar_id: 'demo-kids', done: false },
+        { id: 'demo-chore-4', title: 'Take recycling bins to curb', owner: 'Jordan', calendar_id: 'demo-jordan', done: false }
+      ],
+      candidates: [
+        {
+          id: 'demo-cand-1',
+          title: 'Science Museum Field Trip Permission Slip',
+          source_subject: 'Oakridge Elementary · Grade 4',
+          source_sender: 'ms.patel@oakridge.edu',
+          confidence_score: 0.94,
+          start_at: makeTime(1, 9, 0),
+          end_at: makeTime(1, 14, 30),
+          all_day: false,
+          location: 'Ontario Science Centre',
+          suggested_calendar_id: 'demo-kids',
+          state: 'pending'
+        },
+        {
+          id: 'demo-cand-2',
+          title: 'Saturday Soccer Tournament Schedule Update',
+          source_subject: 'Westview Youth Soccer',
+          source_sender: 'coach@westviewsoccer.org',
+          confidence_score: 0.86,
+          start_at: makeTime(2, 10, 0),
+          end_at: makeTime(2, 12, 0),
+          all_day: false,
+          location: 'Westview Turf Field 1',
+          suggested_calendar_id: 'demo-kids',
+          state: 'pending'
+        }
+      ]
+    };
+  }
+
+  function setDemoMode(enabled, rerender) {
+    demoMode = Boolean(enabled);
+    if (demoMode && !demoState) {
+      demoState = buildDemoHousehold();
+    }
+    selectedMemberID = 'all';
+    const btnDemo = document.getElementById('btn-demo-mode');
+    if (btnDemo) btnDemo.setAttribute('aria-pressed', String(demoMode));
+    if (elDemoDataBadge) elDemoDataBadge.classList.toggle('hidden', !demoMode);
+    renderMemberFilterStrip();
+    populateDestinationTiles();
+    if (rerender) {
+      renderView();
+      showToast(demoMode ? 'Showing Sample Household (Demo Data)' : 'Returned to live household data', false);
+    }
+  }
+
+  function getActiveCalendars() {
+    return demoMode && demoState ? demoState.calendars : displayCalendars;
+  }
+
+  function getActiveCandidates() {
+    return demoMode && demoState ? demoState.candidates : pendingCandidates;
+  }
+
+  function renderMemberFilterStrip() {
+    if (!elMemberFilterPills) return;
+    const calendars = getActiveCalendars();
+    const frag = document.createDocumentFragment();
+
+    const allBtn = document.createElement('button');
+    allBtn.type = 'button';
+    allBtn.className = 'member-pill' + (selectedMemberID === 'all' ? ' active' : '');
+    allBtn.dataset.memberId = 'all';
+    allBtn.setAttribute('aria-pressed', String(selectedMemberID === 'all'));
+    allBtn.innerHTML = '<span class="member-avatar-dot" aria-hidden="true">All</span><span>Everyone</span>';
+    allBtn.addEventListener('click', () => selectMemberFilter('all'));
+    frag.appendChild(allBtn);
+
+    const palette = ['#4f46e5', '#0284c7', '#db2777', '#059669', '#d97706', '#0d9488'];
+    calendars.forEach((cal, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const isSelected = selectedMemberID === cal.id;
+      btn.className = 'member-pill' + (isSelected ? ' active' : '');
+      btn.dataset.memberId = cal.id;
+      btn.setAttribute('aria-pressed', String(isSelected));
+
+      const dot = document.createElement('span');
+      dot.className = 'member-avatar-dot';
+      dot.setAttribute('aria-hidden', 'true');
+      dot.style.backgroundColor = cal.display_color || palette[idx % palette.length];
+      dot.textContent = (cal.name || '?').trim().charAt(0).toUpperCase();
+
+      const label = document.createElement('span');
+      label.textContent = cal.name || 'Member';
+
+      btn.append(dot, label);
+      btn.addEventListener('click', () => selectMemberFilter(cal.id));
+      frag.appendChild(btn);
+    });
+
+    elMemberFilterPills.replaceChildren(frag);
+    if (elMemberFilterMeta) {
+      if (selectedMemberID !== 'all') {
+        const activeCal = calendars.find(c => c.id === selectedMemberID);
+        elMemberFilterMeta.textContent = activeCal ? `Spotlighting ${activeCal.name}` : '';
+      } else {
+        elMemberFilterMeta.textContent = '';
+      }
+    }
+  }
+
+  function selectMemberFilter(memberID) {
+    triggerHaptic(8);
+    selectedMemberID = memberID || 'all';
+    renderMemberFilterStrip();
+    renderView(true);
   }
 
   // --- Status & Connectivity ---
@@ -181,8 +442,14 @@
   }
 
   function filterVisibleEvents(events) {
-    if (!eventSearchQuery) return events;
-    return events.filter(function(event) {
+    let filtered = events;
+    if (selectedMemberID && selectedMemberID !== 'all') {
+      filtered = filtered.filter(function(event) {
+        return event.calendar_id === selectedMemberID;
+      });
+    }
+    if (!eventSearchQuery) return filtered;
+    return filtered.filter(function(event) {
       return [event.title, event.description, event.location, event.organizer]
         .some(function(value) { return String(value || '').toLocaleLowerCase(document.documentElement.lang || undefined).includes(eventSearchQuery); });
     });
@@ -602,10 +869,11 @@
 
     const hiddenInput = document.getElementById('event-calendar-id');
 
+    const activeCalendars = getActiveCalendars();
     // Find best default: calendar marked default_write_target, or named "home", or first writable
-    const defaultCal = displayCalendars.find(c => c.writable && c.default_write_target) ||
-                       displayCalendars.find(c => c.writable && (c.name || '').toLowerCase().includes('home')) ||
-                       displayCalendars.find(c => c.writable);
+    const defaultCal = activeCalendars.find(c => c.writable && c.default_write_target) ||
+                       activeCalendars.find(c => c.writable && (c.name || '').toLowerCase().includes('home')) ||
+                       activeCalendars.find(c => c.writable);
 
     if (defaultCal && hiddenInput) {
       hiddenInput.value = defaultCal.id;
@@ -619,7 +887,7 @@
       return;
     }
 
-    displayCalendars.forEach((cal) => {
+    activeCalendars.forEach((cal) => {
       if (!cal.writable) return;
 
       const tile = document.createElement('button');
@@ -759,6 +1027,11 @@
 
   // --- Fetch Events with Offline Resilience ---
   async function fetchEvents(startDate, endDate) {
+    if (demoMode && demoState) {
+      eventsUnavailable = false;
+      return filterVisibleEvents(demoState.events.filter((event) => eventOverlapsRange(event, startDate, endDate)));
+    }
+
     const startStr = startDate.toISOString();
     const endStr = endDate.toISOString();
 
@@ -1254,10 +1527,138 @@
     });
   }
 
-  // --- 3. Render Today Full View ---
+  async function fetchCandidates() {
+    if (demoMode && demoState) {
+      candidatesLoaded = true;
+      return demoState.candidates;
+    }
+    try {
+      const resp = await fetch('/api/kiosk/candidates', { cache: 'no-store' });
+      if (resp.ok) {
+        const list = await resp.json();
+        pendingCandidates = Array.isArray(list) ? list : [];
+        candidatesLoaded = true;
+      }
+    } catch (_) {
+      candidatesLoaded = true;
+    }
+    return pendingCandidates;
+  }
+
+  function detectOverlappingEventIDs(events) {
+    const timed = events
+      .filter(ev => !ev.all_day && ev.status !== 'cancelled')
+      .map(ev => ({ id: ev.id, start: new Date(ev.start_at).getTime(), end: new Date(ev.end_at).getTime() }))
+      .filter(ev => !Number.isNaN(ev.start) && !Number.isNaN(ev.end) && ev.end > ev.start)
+      .sort((a, b) => a.start - b.start);
+
+    const conflicts = new Set();
+    for (let i = 0; i < timed.length; i++) {
+      for (let j = i + 1; j < timed.length; j++) {
+        if (timed[j].start < timed[i].end) {
+          conflicts.add(timed[i].id);
+          conflicts.add(timed[j].id);
+        } else {
+          break;
+        }
+      }
+    }
+    return conflicts;
+  }
+
+  function updateHouseholdStatusPill(dayEvents) {
+    if (!elHouseholdStatusPill) return;
+    const timelineEvents = (dayEvents || []).filter(ev => !/^(chore|note):\s*/i.test(ev.title || ''));
+    const candidates = getActiveCandidates();
+    const meal = (dayEvents || []).find(ev => /^(meal:\s*)/i.test(ev.title || '') || /\bdinner\b/i.test(ev.title || ''));
+    const parts = [];
+    parts.push(`${timelineEvents.length} ${timelineEvents.length === 1 ? 'event' : 'events'}`);
+    if (candidates.length > 0) {
+      parts.push(`${candidates.length} to review`);
+    }
+    if (meal) {
+      parts.push('Dinner ready');
+    } else if (candidates.length === 0 && timelineEvents.length === 0) {
+      parts.push('Calm & clear');
+    }
+    elHouseholdStatusPill.textContent = parts.join(' · ');
+  }
+
+  function createCalmSvg(kind) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 48 48');
+    svg.setAttribute('class', 'calm-empty-svg');
+    svg.setAttribute('aria-hidden', 'true');
+    if (kind === 'triage') {
+      svg.innerHTML = '<rect x="8" y="10" width="32" height="28" rx="8" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M16 24l5 5 11-11" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>';
+    } else if (kind === 'dinner') {
+      svg.innerHTML = '<circle cx="24" cy="24" r="14" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="24" cy="24" r="8" fill="none" stroke="currentColor" stroke-width="1.8" opacity="0.55"/><path d="M24 6v4m0 28v4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>';
+    } else if (kind === 'chores') {
+      svg.innerHTML = '<circle cx="24" cy="24" r="15" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M17 24.5l4.5 4.5 9.5-10" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>';
+    } else {
+      svg.innerHTML = '<rect x="8" y="11" width="32" height="27" rx="7" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M16 7v7m16-7v7M8 19h32" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><circle cx="24" cy="28" r="3" fill="currentColor" opacity="0.7"/>';
+    }
+    return svg;
+  }
+
+  function createCalmEmptyState(kind, titleText, subText, ctaLabel, ctaAction, showDemoCta) {
+    const box = document.createElement('div');
+    box.className = 'calm-empty-state';
+    box.appendChild(createCalmSvg(kind));
+
+    const title = document.createElement('div');
+    title.className = 'calm-empty-title';
+    title.textContent = titleText;
+
+    const sub = document.createElement('div');
+    sub.className = 'calm-empty-sub';
+    sub.textContent = subText;
+
+    box.append(title, sub);
+
+    if (ctaLabel || (showDemoCta && !demoMode)) {
+      const actions = document.createElement('div');
+      actions.className = 'calm-empty-actions';
+      if (ctaLabel && ctaAction) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn-soft-action';
+        btn.textContent = ctaLabel;
+        btn.addEventListener('click', ctaAction);
+        actions.appendChild(btn);
+      }
+      if (showDemoCta && !demoMode) {
+        const demoBtn = document.createElement('button');
+        demoBtn.type = 'button';
+        demoBtn.className = 'btn-soft-action';
+        demoBtn.textContent = 'Preview Sample Household';
+        demoBtn.addEventListener('click', () => setDemoMode(true, true));
+        actions.appendChild(demoBtn);
+      }
+      box.appendChild(actions);
+    }
+    return box;
+  }
+
+  function renderSkeletons(container, count) {
+    if (!container) return;
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < count; i++) {
+      const sk = document.createElement('div');
+      sk.className = 'skeleton-card';
+      sk.setAttribute('aria-hidden', 'true');
+      frag.appendChild(sk);
+    }
+    container.replaceChildren(frag);
+  }
+
+  // --- 3. Render Today Full Bento Command View ---
   async function renderTodayFull() {
     if (!elTodayFullCardsGrid) return;
-    elTodayFullCardsGrid.innerHTML = '';
+    if (!elTodayFullCardsGrid.childElementCount) {
+      renderSkeletons(elTodayFullCardsGrid, 3);
+    }
 
     const start = new Date(currentDate);
     start.setHours(0, 0, 0, 0);
@@ -1268,50 +1669,527 @@
       elTodayHeroDate.textContent = start.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
     }
 
-    const events = await fetchEvents(start, end);
-    const todayEvents = events.filter(ev => ev.status !== 'cancelled');
+    const [events] = await Promise.all([
+      fetchEvents(start, end),
+      candidatesLoaded ? Promise.resolve(getActiveCandidates()) : fetchCandidates()
+    ]);
 
-    document.getElementById('today-hero-sub').textContent = planCount(todayEvents);
-    if (todayEvents.length === 0) {
-      elTodayFullCardsGrid.appendChild(createEmptyState('✨', 'Nothing planned for today', 'Add an event whenever the family makes plans.'));
+    const dayEvents = events.filter(ev => ev.status !== 'cancelled');
+    const timelineEvents = dayEvents
+      .filter(ev => !/^(chore|note):\s*/i.test(ev.title || ''))
+      .sort((a, b) => new Date(a.start_at) - new Date(b.start_at));
+
+    const conflictIDs = detectOverlappingEventIDs(timelineEvents);
+    const elTimelineCount = document.getElementById('bento-timeline-count');
+    const elConflictPill = document.getElementById('bento-conflict-pill');
+    const elHeroSub = document.getElementById('today-hero-sub');
+
+    if (elHeroSub) elHeroSub.textContent = planCount(timelineEvents);
+    if (elTimelineCount) {
+      elTimelineCount.textContent = `${timelineEvents.length} ${timelineEvents.length === 1 ? 'event' : 'events'}`;
+    }
+    if (elConflictPill) {
+      if (conflictIDs.size > 0) {
+        elConflictPill.classList.remove('hidden');
+        elConflictPill.textContent = `${conflictIDs.size} overlapping`;
+      } else {
+        elConflictPill.classList.add('hidden');
+      }
+    }
+
+    updateHouseholdStatusPill(dayEvents);
+
+    const frag = document.createDocumentFragment();
+    if (timelineEvents.length === 0) {
+      frag.appendChild(createCalmEmptyState(
+        'calendar',
+        'A calm, open day',
+        'No scheduled events yet. Add a plan or preview a sample household.',
+        '+ Add Event',
+        () => openQuickAddModal(start),
+        true
+      ));
+    } else {
+      const nowMs = Date.now();
+      const nextUpcoming = timelineEvents.find(ev => !ev.all_day && new Date(ev.end_at).getTime() > nowMs);
+
+      timelineEvents.forEach(ev => {
+        const card = document.createElement('div');
+        const isConflict = conflictIDs.has(ev.id);
+        card.className = 'today-full-card ' + getEventCardColorClass(ev) + (isConflict ? ' is-conflict' : '');
+        makeInteractive(card, () => openEventDetailSheet(ev), ev.title);
+
+        const evStart = new Date(ev.start_at);
+        const evEnd = new Date(ev.end_at);
+        const timeBadgeText = ev.all_day ? 'ALL DAY' : formatTimeShort(evStart);
+
+        const isBirthday = isBirthdayEvent(ev);
+        const icon = isBirthday ? '🎂 ' : '';
+        const timeBadge = document.createElement('div');
+        timeBadge.className = 'today-card-time-badge';
+        timeBadge.textContent = timeBadgeText;
+
+        const content = document.createElement('div');
+        content.className = 'today-card-content';
+
+        const metaChips = document.createElement('div');
+        metaChips.className = 'timeline-meta-chips';
+
+        const ownerChip = document.createElement('span');
+        ownerChip.className = 'member-owner-chip';
+        const ownerDot = document.createElement('span');
+        ownerDot.className = 'member-owner-dot';
+        ownerDot.style.backgroundColor = getCalendarColor(ev.calendar_id);
+        ownerChip.append(ownerDot, document.createTextNode(getCalendarName(ev.calendar_id)));
+        metaChips.appendChild(ownerChip);
+
+        if (nextUpcoming && ev.id === nextUpcoming.id) {
+          const upNext = document.createElement('span');
+          upNext.className = 'up-next-badge';
+          upNext.innerHTML = '<span class="up-next-dot" aria-hidden="true"></span>Up next';
+          metaChips.appendChild(upNext);
+          card.classList.add('next-plan');
+        }
+
+        if (isConflict) {
+          const conflictBadge = document.createElement('span');
+          conflictBadge.className = 'conflict-badge';
+          conflictBadge.textContent = 'Overlap';
+          metaChips.appendChild(conflictBadge);
+        }
+
+        const title = document.createElement('div');
+        title.className = 'today-card-title';
+        title.textContent = `${icon}${ev.title || 'Untitled event'}`;
+
+        const details = document.createElement('div');
+        details.className = 'today-card-details';
+        const timeDetail = document.createElement('span');
+        timeDetail.textContent = ev.all_day ? 'All-day' : `${formatTimeShort(evStart)} – ${formatTimeShort(evEnd)}`;
+        details.appendChild(timeDetail);
+        if (ev.location) {
+          const location = document.createElement('span');
+          location.textContent = `📍 ${ev.location}`;
+          details.appendChild(location);
+        }
+
+        content.append(metaChips, title, details);
+        card.append(timeBadge, content);
+        labelPlan(content, ev);
+        frag.appendChild(card);
+      });
+    }
+    elTodayFullCardsGrid.replaceChildren(frag);
+
+    renderTriageCard();
+    renderDinnerAnchor(dayEvents, start);
+    renderChoresCard(dayEvents, start);
+  }
+
+  function renderTriageCard() {
+    const listEl = document.getElementById('bento-triage-list');
+    const countEl = document.getElementById('bento-triage-count');
+    if (!listEl) return;
+
+    const candidates = getActiveCandidates();
+    if (countEl) {
+      if (candidates.length === 0) {
+        countEl.textContent = 'Clear';
+        countEl.className = 'bento-pill bento-pill-sage';
+      } else {
+        countEl.textContent = `${candidates.length} to review`;
+        countEl.className = 'bento-pill bento-pill-amber';
+      }
+    }
+
+    if (candidates.length === 0) {
+      listEl.replaceChildren(createCalmEmptyState(
+        'triage',
+        'Inbox is calm',
+        'Parsed school, sports, and appointment emails appear here for one-tap review.',
+        null,
+        null,
+        true
+      ));
       return;
     }
 
-    todayEvents.sort((a, b) => new Date(a.start_at) - new Date(b.start_at));
+    const frag = document.createDocumentFragment();
+    candidates.slice(0, 5).forEach(cand => {
+      const card = document.createElement('article');
+      card.className = 'triage-item-card';
 
-    todayEvents.forEach(ev => {
-      const card = document.createElement('div');
-      card.className = 'today-full-card ' + getEventCardColorClass(ev);
-      makeInteractive(card, () => openEventDetailSheet(ev), ev.title);
+      const top = document.createElement('div');
+      top.className = 'triage-item-top';
 
-      const start = new Date(ev.start_at);
-      const timeBadgeText = ev.all_day ? 'ALL DAY' : formatTimeShort(start);
+      const srcBadge = document.createElement('span');
+      srcBadge.className = 'triage-source-badge';
+      srcBadge.textContent = cand.source_subject || cand.source_sender || 'Email';
 
-      const isBirthday = isBirthdayEvent(ev);
-      const icon = isBirthday ? '🎂 ' : '';
-      const timeBadge = document.createElement('div');
-      timeBadge.className = 'today-card-time-badge';
-      timeBadge.textContent = timeBadgeText;
-      const content = document.createElement('div');
-      content.className = 'today-card-content';
+      const score = Math.round((Number(cand.confidence_score) || 0.9) * 100);
+      const confBadge = document.createElement('span');
+      confBadge.className = 'triage-confidence-badge' + (score < 88 ? ' medium' : '');
+      confBadge.textContent = `${score}% match`;
+
+      top.append(srcBadge, confBadge);
+
       const title = document.createElement('div');
-      title.className = 'today-card-title';
-      title.textContent = `${icon}${ev.title || 'Untitled event'}`;
-      const details = document.createElement('div');
-      details.className = 'today-card-details';
-      const timeDetail = document.createElement('span');
-      timeDetail.textContent = `📅 ${ev.all_day ? 'All-day' : `${formatTimeShort(start)} – ${formatTimeShort(new Date(ev.end_at))}`}`;
-      details.appendChild(timeDetail);
-      if (ev.location) {
-        const location = document.createElement('span');
-        location.textContent = `📍 ${ev.location}`;
-        details.appendChild(location);
+      title.className = 'triage-item-title';
+      title.textContent = cand.title || 'Untitled item';
+
+      const meta = document.createElement('div');
+      meta.className = 'triage-item-meta';
+      if (cand.start_at) {
+        const d = new Date(cand.start_at);
+        const dtSpan = document.createElement('span');
+        dtSpan.textContent = d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }) +
+          (cand.all_day ? ' · All day' : ' · ' + formatTimeShort(d));
+        meta.appendChild(dtSpan);
       }
-      content.append(title, details);
-      card.append(timeBadge, content);
-      labelPlan(content, ev);
-      elTodayFullCardsGrid.appendChild(card);
+      if (cand.location) {
+        const locSpan = document.createElement('span');
+        locSpan.textContent = `📍 ${cand.location}`;
+        meta.appendChild(locSpan);
+      }
+
+      const actions = document.createElement('div');
+      actions.className = 'triage-actions-row';
+
+      const btnCal = document.createElement('button');
+      btnCal.type = 'button';
+      btnCal.className = 'triage-btn triage-btn-calendar';
+      btnCal.textContent = 'Add to Calendar';
+      btnCal.addEventListener('click', () => handleTriageAction(cand, 'event'));
+
+      const btnTask = document.createElement('button');
+      btnTask.type = 'button';
+      btnTask.className = 'triage-btn triage-btn-task';
+      btnTask.textContent = 'Turn into Task';
+      btnTask.addEventListener('click', () => handleTriageAction(cand, 'task'));
+
+      const btnDismiss = document.createElement('button');
+      btnDismiss.type = 'button';
+      btnDismiss.className = 'triage-btn triage-btn-dismiss';
+      btnDismiss.textContent = 'Dismiss';
+      btnDismiss.addEventListener('click', () => handleTriageAction(cand, 'dismiss'));
+
+      actions.append(btnCal, btnTask, btnDismiss);
+      card.append(top, title, meta, actions);
+      frag.appendChild(card);
     });
+
+    listEl.replaceChildren(frag);
+  }
+
+  async function handleTriageAction(cand, action) {
+    triggerHaptic(12);
+    if (demoMode && demoState) {
+      demoState.candidates = demoState.candidates.filter(c => c.id !== cand.id);
+      if (action === 'event') {
+        demoState.events.push({
+          id: 'demo-evt-' + Date.now(),
+          calendar_id: cand.suggested_calendar_id || 'demo-home',
+          title: cand.title,
+          start_at: cand.start_at || new Date().toISOString(),
+          end_at: cand.end_at || new Date(Date.now() + 3600000).toISOString(),
+          all_day: Boolean(cand.all_day),
+          location: cand.location || '',
+          status: 'confirmed'
+        });
+        showToast('Added to calendar ✓', false);
+      } else if (action === 'task') {
+        demoState.chores.push({
+          id: 'demo-chore-' + Date.now(),
+          title: cand.title,
+          owner: getCalendarName(cand.suggested_calendar_id || 'demo-home'),
+          calendar_id: cand.suggested_calendar_id || 'demo-home',
+          done: false
+        });
+        showToast('Turned into task ✓', false);
+      } else {
+        showToast('Dismissed from inbox', false);
+      }
+      renderView(true);
+      return;
+    }
+
+    try {
+      const endpoint = action === 'dismiss'
+        ? `/api/kiosk/candidates/${encodeURIComponent(cand.id)}/dismiss`
+        : `/api/kiosk/candidates/${encodeURIComponent(cand.id)}/approve`;
+      const options = {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' }
+      };
+      if (action !== 'dismiss') {
+        options.body = JSON.stringify({ as: action, calendar_id: cand.suggested_calendar_id || '' });
+      }
+      const resp = await fetch(endpoint, options);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      pendingCandidates = pendingCandidates.filter(c => c.id !== cand.id);
+      showToast(action === 'dismiss' ? 'Dismissed from inbox' : action === 'task' ? 'Turned into task ✓' : 'Added to calendar ✓', false);
+      renderView();
+    } catch (e) {
+      console.warn('Triage action failed:', e);
+      showToast('Could not update inbox item', false);
+    }
+  }
+
+  function renderDinnerAnchor(dayEvents, dateObj) {
+    const bodyEl = document.getElementById('bento-dinner-body');
+    const pillEl = document.getElementById('bento-dinner-pill');
+    if (!bodyEl) return;
+
+    const meal = (dayEvents || []).find(ev => /^meal:\s*/i.test(ev.title || '') || /\bdinner\b/i.test(ev.title || ''));
+    const notes = (dayEvents || []).filter(ev => /^note:\s*/i.test(ev.title || '') || /\bgrocer/i.test(ev.title || ''));
+
+    if (pillEl) {
+      if (meal) {
+        pillEl.textContent = 'Dinner ready';
+        pillEl.className = 'bento-pill bento-pill-sage';
+      } else {
+        pillEl.textContent = 'Plan meal';
+        pillEl.className = 'bento-pill bento-pill-indigo';
+      }
+    }
+
+    if (!meal && notes.length === 0) {
+      bodyEl.replaceChildren(createCalmEmptyState(
+        'dinner',
+        'What’s for dinner tonight?',
+        'Anchor the evening with a meal plan or quick grocery reminder.',
+        '+ Plan Dinner',
+        () => {
+          openQuickAddModal(dateObj);
+          const input = document.getElementById('event-title');
+          if (input) input.value = 'Meal: ';
+        },
+        false
+      ));
+      return;
+    }
+
+    const box = document.createElement('div');
+    box.className = 'dinner-anchor-box';
+
+    if (meal) {
+      const title = document.createElement('div');
+      title.className = 'dinner-meal-title';
+      title.textContent = (meal.title || '').replace(/^meal:\s*/i, '');
+
+      const meta = document.createElement('div');
+      meta.className = 'dinner-meal-meta';
+      const timeStr = meal.all_day ? 'Tonight' : formatTimeShort(new Date(meal.start_at));
+      const tSpan = document.createElement('span');
+      tSpan.textContent = timeStr;
+      meta.appendChild(tSpan);
+      if (meal.description) {
+        const dSpan = document.createElement('span');
+        dSpan.textContent = meal.description;
+        meta.appendChild(dSpan);
+      }
+      box.append(title, meta);
+    }
+
+    notes.slice(0, 2).forEach(note => {
+      const noteEl = document.createElement('div');
+      noteEl.className = 'dinner-grocery-note';
+      noteEl.textContent = '🛒 ' + (note.title || '').replace(/^note:\s*/i, '');
+      box.appendChild(noteEl);
+    });
+
+    const actions = document.createElement('div');
+    actions.className = 'dinner-actions';
+
+    const btnNote = document.createElement('button');
+    btnNote.type = 'button';
+    btnNote.className = 'btn-soft-action';
+    btnNote.textContent = '+ Grocery Note';
+    btnNote.addEventListener('click', () => {
+      openQuickAddModal(dateObj);
+      const input = document.getElementById('event-title');
+      if (input) input.value = 'Note: ';
+    });
+    actions.appendChild(btnNote);
+
+    if (meal) {
+      const btnView = document.createElement('button');
+      btnView.type = 'button';
+      btnView.className = 'btn-soft-action';
+      btnView.textContent = 'Details';
+      btnView.addEventListener('click', () => openEventDetailSheet(meal));
+      actions.appendChild(btnView);
+    }
+
+    box.appendChild(actions);
+    bodyEl.replaceChildren(box);
+  }
+
+  function getChoreDoneMap(dateKey) {
+    try {
+      return JSON.parse(safeStorageGet('fb_chore_done_' + dateKey) || '{}') || {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function setChoreDoneState(dateKey, choreId, done) {
+    const map = getChoreDoneMap(dateKey);
+    map[choreId] = Boolean(done);
+    safeStorageSet('fb_chore_done_' + dateKey, JSON.stringify(map));
+  }
+
+  function renderChoresCard(dayEvents, dateObj) {
+    const listEl = document.getElementById('bento-chores-list');
+    const subEl = document.getElementById('bento-chores-sub');
+    const pctEl = document.getElementById('chore-ring-pct');
+    const ringFill = document.getElementById('chore-ring-fill');
+    const barFill = document.getElementById('chore-bar-fill');
+    if (!listEl) return;
+
+    const dateKey = formatDateForInput(dateObj);
+    let chores = [];
+    if (demoMode && demoState) {
+      chores = demoState.chores.filter(c => selectedMemberID === 'all' || c.calendar_id === selectedMemberID);
+    } else {
+      const doneMap = getChoreDoneMap(dateKey);
+      chores = (dayEvents || [])
+        .filter(ev => /^chore:\s*/i.test(ev.title || ''))
+        .map(ev => ({
+          id: ev.id,
+          title: (ev.title || '').replace(/^chore:\s*/i, ''),
+          owner: getCalendarName(ev.calendar_id),
+          calendar_id: ev.calendar_id,
+          done: Boolean(doneMap[ev.id])
+        }));
+    }
+
+    const total = chores.length;
+    const doneCount = chores.filter(c => c.done).length;
+    const pct = total > 0 ? Math.round((doneCount / total) * 100) : 0;
+
+    if (subEl) subEl.textContent = `${doneCount} of ${total} complete`;
+    if (pctEl) pctEl.textContent = `${pct}%`;
+    if (ringFill) {
+      const circumference = 106.81;
+      ringFill.style.strokeDashoffset = String(circumference * (1 - pct / 100));
+    }
+    if (barFill) barFill.style.width = `${pct}%`;
+
+    if (total === 0) {
+      listEl.replaceChildren(createCalmEmptyState(
+        'chores',
+        'All clear on chores',
+        'Add shared household tasks to track progress together.',
+        '+ Add Chore',
+        () => {
+          openQuickAddModal(dateObj);
+          const input = document.getElementById('event-title');
+          if (input) input.value = 'Chore: ';
+        },
+        false
+      ));
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    chores.forEach(chore => {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'chore-row' + (chore.done ? ' is-done' : '');
+      row.setAttribute('aria-pressed', String(chore.done));
+
+      const left = document.createElement('span');
+      left.className = 'chore-row-left';
+
+      const circle = document.createElement('span');
+      circle.className = 'chore-check-circle';
+      circle.setAttribute('aria-hidden', 'true');
+      circle.textContent = '✓';
+
+      const text = document.createElement('span');
+      text.className = 'chore-title-text';
+      text.textContent = chore.title;
+
+      left.append(circle, text);
+
+      const ownerChip = document.createElement('span');
+      ownerChip.className = 'member-owner-chip';
+      const dot = document.createElement('span');
+      dot.className = 'member-owner-dot';
+      dot.style.backgroundColor = getCalendarColor(chore.calendar_id);
+      ownerChip.append(dot, document.createTextNode(chore.owner || 'Home'));
+
+      row.append(left, ownerChip);
+      row.addEventListener('click', () => {
+        triggerHaptic(10);
+        if (demoMode && demoState) {
+          const target = demoState.chores.find(c => c.id === chore.id);
+          if (target) target.done = !target.done;
+        } else {
+          setChoreDoneState(dateKey, chore.id, !chore.done);
+        }
+        renderChoresCard(dayEvents, dateObj);
+      });
+
+      frag.appendChild(row);
+    });
+
+    listEl.replaceChildren(frag);
+  }
+
+  function renderRailBentoWidgets(todayEvents) {
+    if (!elRailBentoWidgets) return;
+    const candidates = getActiveCandidates();
+    const meal = (todayEvents || []).find(ev => /^meal:\s*/i.test(ev.title || '') || /\bdinner\b/i.test(ev.title || ''));
+    const frag = document.createDocumentFragment();
+
+    if (candidates.length > 0) {
+      const card = document.createElement('div');
+      card.className = 'rail-widget-card';
+      const head = document.createElement('div');
+      head.className = 'rail-widget-head';
+      head.innerHTML = '<span>Inbox Triage</span>';
+      const pill = document.createElement('span');
+      pill.className = 'bento-pill bento-pill-amber';
+      pill.textContent = `${candidates.length} to review`;
+      head.appendChild(pill);
+
+      const firstTitle = document.createElement('div');
+      firstTitle.className = 'triage-item-title';
+      firstTitle.textContent = candidates[0].title;
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn-soft-action';
+      btn.textContent = 'Review in Today View';
+      btn.addEventListener('click', () => {
+        currentDate = new Date();
+        currentView = 'today';
+        syncViewButtons();
+        renderView();
+      });
+
+      card.append(head, firstTitle, btn);
+      frag.appendChild(card);
+    }
+
+    if (meal) {
+      const card = document.createElement('div');
+      card.className = 'rail-widget-card';
+      const head = document.createElement('div');
+      head.className = 'rail-widget-head';
+      head.innerHTML = '<span>Tonight’s Dinner</span><span class="bento-pill bento-pill-sage">Ready</span>';
+
+      const title = document.createElement('div');
+      title.className = 'triage-item-title';
+      title.textContent = (meal.title || '').replace(/^meal:\s*/i, '');
+
+      card.append(head, title);
+      frag.appendChild(card);
+    }
+
+    elRailBentoWidgets.replaceChildren(frag);
   }
 
   // --- 4. Render Today Side Rail ---
@@ -1360,6 +2238,8 @@
     previewEvents = todayEvents;
     document.getElementById('rail-today-badge').textContent = planCount(todayEvents);
     elRailEventsList.replaceChildren(fragment);
+    updateHouseholdStatusPill(todayEvents);
+    renderRailBentoWidgets(todayEvents);
   }
 
   function planCount(events) {
@@ -1635,7 +2515,7 @@
 
     const calTarget = document.getElementById('detail-delete-calendar-target');
     if (calTarget) {
-      const cal = cachedCalendars.find(c => c.id === ev.calendar_id);
+      const cal = getActiveCalendars().find(c => c.id === ev.calendar_id);
       calTarget.textContent = (cal && cal.name) ? cal.name : (ev.calendar_name || 'FamilyBoard');
     }
 
@@ -2797,12 +3677,12 @@
   }
 
   function getCalendarName(calID) {
-    const cal = displayCalendars.find(c => c.id === calID);
+    const cal = getActiveCalendars().find(c => c.id === calID);
     return cal ? cal.name : 'Family';
   }
 
   function getCalendarColor(calID) {
-    const cal = displayCalendars.find(c => c.id === calID);
+    const cal = getActiveCalendars().find(c => c.id === calID);
     return cal ? (cal.display_color || 'var(--accent-primary)') : 'var(--accent-primary)';
   }
 
@@ -2856,10 +3736,12 @@
 
   function createEmptyState(iconText, titleText, detailText) {
     if (eventsUnavailable) {
-      return calendarNotice('Calendar unavailable', 'Reconnect to check for plans.');
+      return createCalmEmptyState('calendar', 'Calendar unavailable', 'Reconnect to check for plans.', null, null, false);
     }
-    if (eventSearchQuery) return calendarNotice('No matching events', 'Try another search or clear the filter.');
-    return calendarNotice(titleText, detailText, iconText);
+    if (eventSearchQuery) {
+      return createCalmEmptyState('calendar', 'No matching events', 'Try another search or clear the filter.', null, null, false);
+    }
+    return createCalmEmptyState('calendar', titleText, detailText, '+ Add Event', () => openQuickAddModal(currentDate), true);
   }
 
   function calendarNotice(titleText, detailText, iconText = '○') {
