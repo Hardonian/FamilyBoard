@@ -1,11 +1,17 @@
 {{define "content"}}
-<!-- Top Glanceable Header -->
+<!-- Top Glanceable Wall Header -->
 <header class="kiosk-header" aria-label="FamilyBoard header">
-  <div class="header-clock-section" id="brand-header" title="FamilyBoard Appliance">
+  <div class="header-clock-section" id="brand-header" title="FamilyBoard Home OS">
     <div id="clock-time" class="header-time">--:--</div>
     <div class="header-date-weather">
+      <div class="header-greeting-row">
+        <span id="header-greeting" class="header-greeting">Welcome home</span>
+        <span id="demo-data-badge" class="demo-data-badge hidden" role="status">Demo Data</span>
+      </div>
       <div id="clock-date" class="header-date">Loading...</div>
-      <div id="weather-slot" class="header-weather-slot">{{.DeviceName}} · Private &amp; local</div>
+      <div id="weather-slot" class="header-weather-slot">
+        <span id="household-status-pill" class="household-status-pill">{{.DeviceName}} · Calm &amp; synced</span>
+      </div>
     </div>
   </div>
 
@@ -13,6 +19,28 @@
     <div id="presence-badge" class="presence-badge hidden" title="Household BLE Presence" role="status" aria-label="Household presence">
       <span id="presence-members-container"></span>
     </div>
+
+    <div class="view-selector" role="group" aria-label="Calendar view">
+      <button type="button" class="view-btn active" data-view="hybrid" id="btn-view-month" aria-pressed="true" title="Month calendar view (Key: M)">{{t "view.month"}} <kbd class="btn-kbd-badge" aria-hidden="true">M</kbd></button>
+      <button type="button" class="view-btn" data-view="week" id="btn-view-week" aria-pressed="false" title="7-day week view (Key: W)">{{t "view.week"}} <kbd class="btn-kbd-badge" aria-hidden="true">W</kbd></button>
+      <button type="button" class="view-btn" data-view="schedule" id="btn-view-schedule" aria-pressed="false" title="Schedule agenda view (Key: S)">{{t "view.schedule"}} <kbd class="btn-kbd-badge" aria-hidden="true">S</kbd></button>
+      <button type="button" class="view-btn" data-view="today" id="btn-view-today" aria-pressed="false" title="Today command view (Key: D)">{{t "view.day"}} <kbd class="btn-kbd-badge" aria-hidden="true">D</kbd></button>
+    </div>
+
+    <button type="button" id="btn-toggle-theme" class="btn-icon-pill" title="Switch Light / Dark theme" aria-label="Switch color theme">
+      <svg class="kiosk-svg-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"></path></svg>
+      <span id="theme-toggle-label" class="btn-label-desktop">Theme</span>
+    </button>
+
+    <button type="button" id="btn-toggle-wall-mode" class="btn-icon-pill btn-wall-mode" aria-pressed="false" title="Toggle calm ambient Wall Mode" aria-label="Toggle ambient wall mode">
+      <svg class="kiosk-svg-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"></rect><path d="M8 21h8m-4-3v3"></path></svg>
+      <span class="btn-label-desktop">Wall</span>
+    </button>
+
+    <button type="button" id="btn-demo-mode" class="btn-icon-pill btn-demo-toggle" aria-pressed="false" title="Preview sample household data" aria-label="Preview sample household">
+      <svg class="kiosk-svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.8L20 10.7l-5 3.6 1.9 5.9L12 16.6 7.1 20.2 9 14.3l-5-3.6 6.1-1.9z"></path></svg>
+      <span class="btn-label-desktop">Sample</span>
+    </button>
 
     <button type="button" id="wifi-badge" class="wifi-badge" title="Appliance Wi-Fi status &amp; Onboarding" aria-label="Wi-Fi status">
       <span class="wifi-icon" aria-hidden="true">📶</span>
@@ -24,118 +52,186 @@
       <span id="status-text">Synced</span>
     </div>
 
-    <div class="view-selector" role="group" aria-label="Calendar view">
-      <button class="view-btn active" data-view="hybrid" id="btn-view-month" aria-pressed="true" title="Month calendar view (Key: M)">{{t "view.month"}} <kbd class="btn-kbd-badge" aria-hidden="true">M</kbd></button>
-      <button class="view-btn" data-view="week" id="btn-view-week" aria-pressed="false" title="7-day week view (Key: W)">{{t "view.week"}} <kbd class="btn-kbd-badge" aria-hidden="true">W</kbd></button>
-      <button class="view-btn" data-view="schedule" id="btn-view-schedule" aria-pressed="false" title="Schedule agenda view (Key: S)">{{t "view.schedule"}} <kbd class="btn-kbd-badge" aria-hidden="true">S</kbd></button>
-      <button class="view-btn" data-view="today" id="btn-view-today" aria-pressed="false" title="Today schedule view (Key: D)">{{t "view.day"}} <kbd class="btn-kbd-badge" aria-hidden="true">D</kbd></button>
-    </div>
-
-    <button type="button" id="btn-toggle-photo-frame" class="btn btn-secondary btn-frame-toggle" title="FotoCube Ambient Photo Frame (Key: P)" aria-label="Toggle ambient photo frame">🖼️ Frame <kbd class="btn-kbd-badge" aria-hidden="true">P</kbd></button>
-    <button type="button" id="btn-pair-phone" class="btn btn-secondary btn-pair-phone" title="Connect Apple iPhone or Poco F7 Android phone" aria-label="Connect smartphone">📱 Phone</button>
-    <button type="button" id="btn-shortcuts-help" class="btn btn-secondary btn-shortcuts-help" title="Keyboard Shortcuts Guide (Key: ?)" aria-label="Keyboard Shortcuts">⌨️ <kbd class="btn-kbd-badge" aria-hidden="true">?</kbd></button>
+    <button type="button" id="btn-toggle-photo-frame" class="btn btn-secondary btn-frame-toggle" title="Ambient Photo Frame (Key: P)" aria-label="Toggle ambient photo frame">Frame <kbd class="btn-kbd-badge" aria-hidden="true">P</kbd></button>
+    <button type="button" id="btn-pair-phone" class="btn btn-secondary btn-pair-phone" title="Connect Apple iPhone or Android phone" aria-label="Connect smartphone">Phone</button>
+    <button type="button" id="btn-shortcuts-help" class="btn btn-secondary btn-shortcuts-help" title="Keyboard Shortcuts Guide (Key: ?)" aria-label="Keyboard Shortcuts">? <kbd class="btn-kbd-badge" aria-hidden="true">?</kbd></button>
     <a href="/admin" class="btn-admin-link" id="link-admin" title="Appliance Settings">Admin</a>
-    <button id="btn-add-event" class="btn btn-create" title="Create new event (Key: C, N, +)">
+    <button type="button" id="btn-add-event" class="btn btn-create" title="Create new event (Key: C, N, +)">
       <svg class="google-create-icon" viewBox="0 0 36 36" width="22" height="22" aria-hidden="true">
         <path fill="#4285F4" d="M16 16v14h4V16h14v-4H20V-2h-4v14H2v4z"/>
-        <path fill="#34A853" d="M30 16H20v-4h10z"/>
-        <path fill="#4285F4" d="M16 30h4v-14h-4z"/>
-        <path fill="#FBBC05" d="M6 16h10v4H6z"/>
-        <path fill="#EA4335" d="M16 6h4v10h-4z"/>
       </svg>
-      <span>+ Create</span>
+      <span>+ Add</span>
       <kbd class="btn-kbd-badge" aria-hidden="true">C</kbd>
     </button>
   </div>
 </header>
 
 <!-- Main Kiosk Layout -->
-<main class="kiosk-main-layout" data-default-view="{{.DefaultView}}" data-time-format="{{.TimeFormat}}" data-birthday-highlight="{{.BirthdayHighlight}}">
+<main class="kiosk-main-layout" data-default-view="{{.DefaultView}}" data-time-format="{{.TimeFormat}}" data-birthday-highlight="{{.BirthdayHighlight}}" data-device-name="{{.DeviceName}}">
   <h1 class="sr-only">FamilyBoard household calendar</h1>
-  <!-- Calendar Main Pane -->
-  <div class="calendar-main-pane">
-    <div class="calendar-nav-bar">
-      <div class="nav-title-group">
-        <h2 id="nav-title" class="nav-title">Loading Calendar...</h2>
-        <label for="calendar-search" class="sr-only">Search visible events</label>
-        <input id="calendar-search" class="calendar-search" type="search" placeholder="Search" autocomplete="off" spellcheck="false">
-      </div>
-      <div class="nav-arrows">
-        <label for="calendar-jump-date" class="sr-only">Jump to specific date</label>
-        <input type="date" id="calendar-jump-date" class="calendar-jump-date" aria-label="Jump to specific date" title="Jump to date">
-        <button id="btn-today" class="btn btn-today" title="Jump to Today (Key: T)">Today <kbd class="btn-kbd-badge" aria-hidden="true">T</kbd></button>
-        <button id="btn-prev" class="arrow-btn" aria-label="Previous period" title="Previous (Key: ←)">‹</button>
-        <button id="btn-next" class="arrow-btn" aria-label="Next period" title="Next (Key: →)">›</button>
-      </div>
-    </div>
 
-    <!-- Month View Container -->
-    <div id="month-view-container" class="month-view-container">
-      <button type="button" class="day-preview" id="day-preview">Checking today’s plans…</button>
-      <div class="weekday-header">
-        <div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div>
-      </div>
-      <div id="days-grid" class="days-grid"></div>
+  <!-- Smooth Member Filter Strip -->
+  <div class="member-filter-bar" id="member-filter-bar" role="region" aria-label="Filter by family member">
+    <div class="member-filter-pills" id="member-filter-pills" role="group" aria-label="Family members">
+      <button type="button" class="member-pill active" data-member-id="all" aria-pressed="true">
+        <span class="member-avatar-dot" aria-hidden="true">All</span>
+        <span>Everyone</span>
+      </button>
     </div>
-
-    <!-- Week View Container (Google Calendar Style) -->
-    <div id="week-view-container" class="week-view-container">
-      <!-- Pinned All-Day Header Strip -->
-      <div id="week-allday-row" class="week-allday-row"></div>
-      <div class="week-columns-grid" id="week-columns-grid"></div>
-    </div>
-
-    <!-- Google-Style Schedule (Agenda) View Container -->
-    <div id="schedule-view-container" class="schedule-view-container">
-      <div class="schedule-hero-banner">
-        <div>
-          <h2 class="schedule-banner-title">Coming up</h2>
-          <p class="schedule-banner-sub">The next two weeks</p>
-        </div>
-        <button id="btn-schedule-hero-add" class="btn btn-primary">+ Add Event</button>
-      </div>
-      <div id="schedule-timeline-feed" class="schedule-timeline-feed"></div>
-    </div>
-
-    <!-- Full Today View Container -->
-    <div id="today-view-container" class="today-view-full">
-      <div class="today-hero-banner">
-        <div>
-          <h1 id="today-hero-date" class="today-hero-date">Today's Schedule</h1>
-          <p id="today-hero-sub" class="today-hero-sub">Checking the calendar…</p>
-        </div>
-        <button id="btn-today-hero-add" class="btn btn-primary">+ Add Event</button>
-      </div>
-      <div class="home-actions" role="group" aria-label="Add to this day">
-        <button type="button" data-home="Meal">+ Meal</button>
-        <button type="button" data-home="Note">+ Note</button>
-        <button type="button" data-home="Chore">+ Chore</button>
-      </div>
-      <div id="today-full-cards-grid" class="today-cards-grid"></div>
-    </div>
+    <div class="member-filter-meta" id="member-filter-meta"></div>
   </div>
 
-  <!-- Glanceable Today & Upcoming Side Rail -->
-  <aside id="today-side-rail" class="today-side-rail">
-    <div class="rail-header">
-      <div class="rail-title">
-        <span>Today</span>
-        <span class="rail-badge-today" id="rail-today-badge">…</span>
+  <div class="kiosk-workspace-row">
+    <!-- Calendar Main Pane -->
+    <div class="calendar-main-pane">
+      <div class="calendar-nav-bar">
+        <div class="nav-title-group">
+          <h2 id="nav-title" class="nav-title">Loading Calendar...</h2>
+          <label for="calendar-search" class="sr-only">Search visible events</label>
+          <input id="calendar-search" class="calendar-search" type="search" placeholder="Search plans" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="nav-arrows">
+          <label for="calendar-jump-date" class="sr-only">Jump to specific date</label>
+          <input type="date" id="calendar-jump-date" class="calendar-jump-date" aria-label="Jump to specific date" title="Jump to date">
+          <button type="button" id="btn-today" class="btn btn-today" title="Jump to Today (Key: T)">Today <kbd class="btn-kbd-badge" aria-hidden="true">T</kbd></button>
+          <button type="button" id="btn-prev" class="arrow-btn" aria-label="Previous period" title="Previous (Key: ←)">‹</button>
+          <button type="button" id="btn-next" class="arrow-btn" aria-label="Next period" title="Next (Key: →)">›</button>
+        </div>
+      </div>
+
+      <!-- Month View Container -->
+      <div id="month-view-container" class="month-view-container">
+        <button type="button" class="day-preview" id="day-preview">Checking today’s plans…</button>
+        <div class="weekday-header">
+          <div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div>
+        </div>
+        <div id="days-grid" class="days-grid"></div>
+      </div>
+
+      <!-- Week View Container -->
+      <div id="week-view-container" class="week-view-container">
+        <div id="week-allday-row" class="week-allday-row"></div>
+        <div class="week-columns-grid" id="week-columns-grid"></div>
+      </div>
+
+      <!-- Schedule (Agenda) View Container -->
+      <div id="schedule-view-container" class="schedule-view-container">
+        <div class="schedule-hero-banner">
+          <div>
+            <h2 class="schedule-banner-title">Coming up</h2>
+            <p class="schedule-banner-sub">The next two weeks across your household</p>
+          </div>
+          <button type="button" id="btn-schedule-hero-add" class="btn btn-primary">+ Add Event</button>
+        </div>
+        <div id="schedule-timeline-feed" class="schedule-timeline-feed"></div>
+      </div>
+
+      <!-- Today Bento Command Grid Container -->
+      <div id="today-view-container" class="today-view-full">
+        <div class="today-hero-banner">
+          <div>
+            <div class="today-hero-eyebrow" id="today-hero-eyebrow">Today’s Home Overview</div>
+            <h2 id="today-hero-date" class="today-hero-date">Today's Schedule</h2>
+            <p id="today-hero-sub" class="today-hero-sub">Checking the calendar…</p>
+          </div>
+          <div class="today-hero-actions">
+            <div class="home-actions" role="group" aria-label="Add to this day">
+              <button type="button" data-home="Meal">+ Meal</button>
+              <button type="button" data-home="Note">+ Note</button>
+              <button type="button" data-home="Chore">+ Chore</button>
+            </div>
+            <button type="button" id="btn-today-hero-add" class="btn btn-primary">+ Add Event</button>
+          </div>
+        </div>
+
+        <div class="bento-command-grid">
+          <!-- Primary Column: Chronological Timeline -->
+          <section class="bento-card" aria-labelledby="bento-timeline-heading">
+            <div class="bento-card-header">
+              <div class="bento-card-title-group">
+                <h3 id="bento-timeline-heading" class="bento-card-title">Today’s Timeline</h3>
+                <span id="bento-timeline-count" class="bento-pill">0 events</span>
+              </div>
+              <span id="bento-conflict-pill" class="bento-pill bento-pill-coral hidden">Overlap</span>
+            </div>
+            <div id="today-full-cards-grid" class="today-cards-grid"></div>
+          </section>
+
+          <!-- Secondary Column: Smart Inbox Triage + Dinner Anchor + Chores -->
+          <div class="bento-col-stack">
+            <!-- Smart Inbox Triage Card -->
+            <section class="bento-card" aria-labelledby="bento-triage-heading">
+              <div class="bento-card-header">
+                <div class="bento-card-title-group">
+                  <h3 id="bento-triage-heading" class="bento-card-title">Smart Inbox Triage</h3>
+                  <span id="bento-triage-count" class="bento-pill bento-pill-sage">Clear</span>
+                </div>
+              </div>
+              <div id="bento-triage-list" class="triage-list"></div>
+            </section>
+
+            <!-- Dinner & Household Anchor Card -->
+            <section class="bento-card" aria-labelledby="bento-dinner-heading">
+              <div class="bento-card-header">
+                <div class="bento-card-title-group">
+                  <h3 id="bento-dinner-heading" class="bento-card-title">Tonight’s Dinner</h3>
+                  <span id="bento-dinner-pill" class="bento-pill bento-pill-indigo">Home Hub</span>
+                </div>
+              </div>
+              <div id="bento-dinner-body"></div>
+            </section>
+
+            <!-- Chores & Shared Tasks Card -->
+            <section class="bento-card" aria-labelledby="bento-chores-heading">
+              <div class="bento-card-header">
+                <div class="chores-progress-head">
+                  <div class="chore-ring-wrap" aria-hidden="true">
+                    <svg class="chore-ring-svg" viewBox="0 0 40 40">
+                      <circle class="chore-ring-track" cx="20" cy="20" r="17"></circle>
+                      <circle id="chore-ring-fill" class="chore-ring-fill" cx="20" cy="20" r="17"></circle>
+                    </svg>
+                    <span id="chore-ring-pct" class="chore-ring-pct">0%</span>
+                  </div>
+                  <div>
+                    <h3 id="bento-chores-heading" class="bento-card-title">Chores &amp; Tasks</h3>
+                    <div id="bento-chores-sub" class="triage-item-meta">0 of 0 complete</div>
+                  </div>
+                </div>
+                <button type="button" id="btn-bento-add-chore" class="btn-soft-action">+ Task</button>
+              </div>
+              <div class="chore-bar-track" aria-hidden="true"><div id="chore-bar-fill" class="chore-bar-fill"></div></div>
+              <div id="bento-chores-list" class="chores-list"></div>
+            </section>
+          </div>
+        </div>
       </div>
     </div>
 
-    <div id="rail-events-list" class="rail-events-list">
-      <!-- Injected via kiosk.js -->
-    </div>
+    <!-- Glanceable Today & Bento Digest Side Rail -->
+    <aside id="today-side-rail" class="today-side-rail" aria-label="Today overview and quick actions">
+      <div class="rail-header">
+        <div class="rail-title">
+          <span>Today</span>
+          <span class="rail-badge-today" id="rail-today-badge">…</span>
+        </div>
+      </div>
 
-    <!-- Quick Templates Bar -->
-    <div class="rail-quick-templates">
-      <div class="rail-templates-title">Quick add</div>
-      <div class="templates-scroll-row" id="templates-scroll-row">
+      <div id="rail-events-list" class="rail-events-list">
         <!-- Injected via kiosk.js -->
       </div>
-    </div>
-  </aside>
+
+      <!-- Compact Smart Triage & Dinner Digest inside Hybrid Rail -->
+      <div id="rail-bento-widgets" class="rail-bento-widgets"></div>
+
+      <!-- Quick Templates Bar -->
+      <div class="rail-quick-templates">
+        <div class="rail-templates-title">Quick add</div>
+        <div class="templates-scroll-row" id="templates-scroll-row">
+          <!-- Injected via kiosk.js -->
+        </div>
+      </div>
+    </aside>
+  </div>
 </main>
 
 <!-- Mobile Floating Action Button (FAB) for 1-Thumb Add on iPhone & Poco F7 -->
@@ -440,7 +536,7 @@
         <span class="badge-subtle">📱 Zero-Touch Setup</span>
         <h4 class="wifi-panel-heading">Scan with Phone</h4>
         <p class="wifi-panel-sub">Point your iPhone or Android camera at this code to join automatically:</p>
-        
+
         <div class="kiosk-qr-container">
           <img src="/api/system/wifi/qrcode" alt="Wi-Fi Hotspot Setup QR Code" class="kiosk-qr-image" width="180" height="180">
         </div>

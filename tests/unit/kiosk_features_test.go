@@ -256,3 +256,138 @@ func TestKiosk_RecurrenceExpansionAPI(t *testing.T) {
 		t.Errorf("expected 3 expanded occurrences, got %d", expandedCount)
 	}
 }
+
+func TestKiosk_SmartInboxTriageAPI(t *testing.T) {
+	srv, store, cleanup := setupTestServer(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	if err := store.EnsureDefaultHouseholdCalendar(ctx); err != nil {
+		t.Fatalf("ensure default calendar: %v", err)
+	}
+
+	now := time.Now().UTC().Truncate(time.Second)
+	cand1 := &models.EventCandidate{
+		ID:              "cand-triage-1",
+		SourceProvider:  "gmail",
+		SourceAccount:   "alex@example.com",
+		SourceMessageID: "msg-triage-1",
+		SourceSender:    "coach@soccer.org",
+		SourceSubject:   "Saturday Soccer Tournament",
+		Title:           "U10 Soccer Tournament",
+		Location:        "North Park Field 2",
+		StartAt:         now.Add(24 * time.Hour),
+		EndAt:           now.Add(26 * time.Hour),
+		Confidence:      0.94,
+		ParserMethod:    "ics",
+		State:           models.CandidatePending,
+		CreatedAt:       now,
+	}
+	cand2 := &models.EventCandidate{
+		ID:              "cand-triage-2",
+		SourceProvider:  "gmail",
+		SourceAccount:   "alex@example.com",
+		SourceMessageID: "msg-triage-2",
+		SourceSender:    "school@example.org",
+		SourceSubject:   "Permission Slip Due",
+		Title:           "Sign Field Trip Form",
+		StartAt:         now.Add(48 * time.Hour),
+		EndAt:           now.Add(49 * time.Hour),
+		Confidence:      0.86,
+		ParserMethod:    "deterministic_nl",
+		State:           models.CandidatePending,
+		CreatedAt:       now,
+	}
+	cand3 := &models.EventCandidate{
+		ID:              "cand-triage-3",
+		SourceProvider:  "gmail",
+		SourceAccount:   "alex@example.com",
+		SourceMessageID: "msg-triage-3",
+		SourceSender:    "promo@example.com",
+		SourceSubject:   "Optional Webinar",
+		Title:           "Marketing Webinar",
+		StartAt:         now.Add(72 * time.Hour),
+		EndAt:           now.Add(73 * time.Hour),
+		Confidence:      0.62,
+		ParserMethod:    "deterministic_nl",
+		State:           models.CandidatePending,
+		CreatedAt:       now,
+	}
+	for _, c := range []*models.EventCandidate{cand1, cand2, cand3} {
+		if err := store.CreateEventCandidate(ctx, c); err != nil {
+			t.Fatalf("seed candidate %s: %v", c.ID, err)
+		}
+	}
+
+	// 1. Remote LAN request without capability is rejected with 401
+	remoteReq := httptest.NewRequest(http.MethodGet, "/api/kiosk/candidates", nil)
+	remoteReq.RemoteAddr = "192.168.1.99:55555"
+	remoteW := httptest.NewRecorder()
+	srv.ServeHTTP(remoteW, remoteReq)
+	if remoteW.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for remote LAN candidate fetch, got %d", remoteW.Code)
+	}
+
+	// 2. Loopback kiosk lists pending candidates
+	listReq := httptest.NewRequest(http.MethodGet, "/api/kiosk/candidates", nil)
+	listReq.RemoteAddr = "127.0.0.1:1234"
+	listW := httptest.NewRecorder()
+	srv.ServeHTTP(listW, listReq)
+	if listW.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for kiosk candidates, got %d: %s", listW.Code, listW.Body.String())
+	}
+	var listed []map[string]any
+	if err := json.Unmarshal(listW.Body.Bytes(), &listed); err != nil {
+		t.Fatalf("decode candidates: %v", err)
+	}
+	if len(listed) != 3 {
+		t.Fatalf("expected 3 pending candidates, got %d", len(listed))
+	}
+
+	// 3. Approve cand1 as calendar event
+	appReq := httptest.NewRequest(http.MethodPost, "/api/kiosk/candidates/cand-triage-1/approve", strings.NewReader(`{"as":"event"}`))
+	appReq.RemoteAddr = "127.0.0.1:1234"
+	appReq.Header.Set("Content-Type", "application/json")
+	appW := httptest.NewRecorder()
+	srv.ServeHTTP(appW, appReq)
+	if appW.Code != http.StatusCreated {
+		t.Fatalf("expected 201 Created for approve, got %d: %s", appW.Code, appW.Body.String())
+	}
+
+	// 4. Approve cand2 as task ("Chore: ...")
+	taskReq := httptest.NewRequest(http.MethodPost, "/api/kiosk/candidates/cand-triage-2/approve", strings.NewReader(`{"as":"task"}`))
+	taskReq.RemoteAddr = "127.0.0.1:1234"
+	taskReq.Header.Set("Content-Type", "application/json")
+	taskW := httptest.NewRecorder()
+	srv.ServeHTTP(taskW, taskReq)
+	if taskW.Code != http.StatusCreated {
+		t.Fatalf("expected 201 Created for approve-as-task, got %d: %s", taskW.Code, taskW.Body.String())
+	}
+	var taskResp struct {
+		Event struct {
+			Title string `json:"title"`
+		} `json:"event"`
+	}
+	_ = json.Unmarshal(taskW.Body.Bytes(), &taskResp)
+	if !strings.HasPrefix(taskResp.Event.Title, "Chore: ") {
+		t.Errorf("expected task title prefix 'Chore: ', got %q", taskResp.Event.Title)
+	}
+
+	// 5. Dismiss cand3
+	disReq := httptest.NewRequest(http.MethodPost, "/api/kiosk/candidates/cand-triage-3/dismiss", nil)
+	disReq.RemoteAddr = "127.0.0.1:1234"
+	disW := httptest.NewRecorder()
+	srv.ServeHTTP(disW, disReq)
+	if disW.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for dismiss, got %d: %s", disW.Code, disW.Body.String())
+	}
+
+	// 6. Pending list is now empty
+	listW2 := httptest.NewRecorder()
+	srv.ServeHTTP(listW2, listReq)
+	var remaining []map[string]any
+	_ = json.Unmarshal(listW2.Body.Bytes(), &remaining)
+	if len(remaining) != 0 {
+		t.Errorf("expected 0 remaining pending candidates, got %d", len(remaining))
+	}
+}

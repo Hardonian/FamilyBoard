@@ -61,3 +61,48 @@ for (const theme of ['light', 'dark']) {
     expect(errors).toEqual([]);
   });
 }
+
+test('calm home os bento command grid, demo mode, member filter, and responsive matrix', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop-chromium', 'matrix runs once on desktop chromium');
+
+  const viewports = [
+    { name: 'phone-390', width: 390, height: 844 },
+    { name: 'tablet-768', width: 768, height: 1024 },
+    { name: 'wall-1024', width: 1024, height: 768 },
+    { name: 'desktop-1440', width: 1440, height: 900 }
+  ];
+
+  await page.goto('/?view=today&demo=1');
+  await expect(page.locator('#demo-data-badge')).toBeVisible();
+  await expect(page.locator('#bento-conflict-pill')).toBeVisible();
+  await expect(page.locator('.triage-item-card')).toHaveCount(2);
+  await expect(page.locator('#chore-ring-pct')).toHaveText('50%');
+
+  // Toggle a chore checkbox and verify live progress ring update
+  await page.locator('.chore-row:not(.is-done)').first().click();
+  await expect(page.locator('#chore-ring-pct')).toHaveText('75%');
+
+  // One-tap Smart Inbox Triage: Turn into Task
+  await page.locator('.triage-btn-task').first().click();
+  await expect(page.locator('.triage-item-card')).toHaveCount(1);
+
+  // Member filter spotlight
+  await page.locator('#member-filter-pills button[data-member-id="demo-kids"]').click();
+  await expect(page.locator('#member-filter-pills button[data-member-id="demo-kids"]')).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('#member-filter-pills button[data-member-id="all"]').click();
+
+  for (const vp of viewports) {
+    await page.setViewportSize({ width: vp.width, height: vp.height });
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate(t => { document.documentElement.dataset.theme = t; }, theme);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      expect(overflow, `${vp.name} ${theme} horizontal overflow`).toBeLessThanOrEqual(0);
+      const axeResults = await new AxeBuilder({ page }).analyze();
+      expect(axeResults.violations, `${vp.name} ${theme} axe violations`).toEqual([]);
+      const smallTargets = await page.locator('header button, header a, main button, main input, main [role="button"], nav button, #btn-mobile-fab-add')
+        .evaluateAll(nodes => nodes.filter(node => node.offsetWidth && (node.offsetWidth < 44 || node.offsetHeight < 44))
+          .map(node => node.id || node.className));
+      expect(smallTargets, `${vp.name} ${theme} small tap targets`).toEqual([]);
+    }
+  }
+});
