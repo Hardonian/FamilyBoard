@@ -94,7 +94,10 @@ test('calm home os bento command grid, demo mode, member filter, and responsive 
   for (const vp of viewports) {
     await page.setViewportSize({ width: vp.width, height: vp.height });
     for (const theme of ['light', 'dark']) {
-      await page.evaluate(t => { document.documentElement.dataset.theme = t; }, theme);
+      await page.evaluate(t => {
+        document.documentElement.dataset.theme = t;
+        return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      }, theme);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       expect(overflow, `${vp.name} ${theme} horizontal overflow`).toBeLessThanOrEqual(0);
       const axeResults = await new AxeBuilder({ page }).analyze();
