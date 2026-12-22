@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Raise the minimum Go toolchain from 1.26.11 to 1.26.12 to fix GO-2026-7052,
+  GO-2026-7051, GO-2026-7049, GO-2026-7039, and GO-2026-7037 (reachable
+  `net/http`, `net/http/httputil`, and `mime/multipart` standard-library
+  vulnerabilities), and align CI and contributor documentation with the patched
+  release.
 - Raise the minimum Go toolchain from 1.26.10 to 1.26.11 to fix GO-2026-6859,
   a reachable `net/http` standard-library vulnerability exercised from
   `internal/releasefeed` and the web/provider HTTP paths, and align CI and

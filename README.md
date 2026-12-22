@@ -3,7 +3,7 @@
 [![CI](https://github.com/Hardonian/FamilyBoard/actions/workflows/ci.yml/badge.svg)](https://github.com/Hardonian/FamilyBoard/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platforms](https://img.shields.io/badge/Platforms-Linux%20%7C%20Windows%20%7C%20macOS-orange.svg)](#portable-local-quick-start)
-[![Go Version](https://img.shields.io/badge/Go-1.26.11-00ADD8.svg)](https://go.dev)
+[![Go Version](https://img.shields.io/badge/Go-1.26.12-00ADD8.svg)](https://go.dev)
 
 **FamilyBoard** is an appliance-grade, sovereign, local-first digital family calendar and email event ingestion system for dedicated kitchen and refrigerator touchscreens. It targets Linux ARM64 appliances, with first-class Radxa Dragon Q64 support and a low-resource Raspberry Pi 3B profile.
 
@@ -202,6 +202,7 @@ Detailed guides and operational runbooks are available in the [`docs/`](docs/) d
   - [Microsoft Entra ID & Graph Setup Guide](docs/MICROSOFT_SETUP.md)
 - **Engines & Data Model:**
   - [Email Ingestion & Extraction Pipeline](docs/EMAIL_INGESTION.md)
+  - [Email Triage Evaluation (labelled fixture, measured precision/recall)](docs/TRIAGE_EVALUATION.md)
   - [Offline-First & Synchronization Model](docs/OFFLINE_MODEL.md)
   - [Database Schema & Migration Architecture](docs/DATABASE.md)
 - **Mobile Smartphones & PWA Interoperability:**
